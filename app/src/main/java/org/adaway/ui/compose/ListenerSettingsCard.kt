@@ -30,6 +30,9 @@ import kotlinx.coroutines.withContext
 import org.adaway.util.ListenerSettings
 import org.adaway.util.WebServerUtils
 
+private const val LOOPBACK_IPV4 = "127.0.0.1"
+private const val LOOPBACK_IPV6 = "::1"
+
 @Composable
 internal fun ListenerSettingsCard(
     checkSettings: (android.content.Context, ListenerSettings) -> String = WebServerUtils::checkListenerSettings,
@@ -104,13 +107,13 @@ internal fun ListenerSettingsCard(
         Text("服务访问范围", style = MaterialTheme.typography.titleSmall)
         Text(when {
             ipv4 == "0.0.0.0" && ipv6 == "::" -> "所有接口（待应用或已配置；不是仅局域网）"
-            ipv4 == "127.0.0.1" && ipv6 == "::1" -> "仅本机"
+            ipv4 == LOOPBACK_IPV4 && ipv6 == LOOPBACK_IPV6 -> "仅本机"
             else -> "自定义监听地址"
         }, style = MaterialTheme.typography.bodyMedium)
         Text("推荐使用本机回环地址，适合设备自身的广告响应；管理端口始终仅本机可访问。",
             style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton({ ipv4 = "127.0.0.1"; ipv6 = "::1" }, enabled = !busy) { Text("仅本机（推荐）") }
+            OutlinedButton({ ipv4 = LOOPBACK_IPV4; ipv6 = LOOPBACK_IPV6 }, enabled = !busy) { Text("仅本机（推荐）") }
             OutlinedButton({ ipv4 = "0.0.0.0"; ipv6 = "::" }, enabled = !busy) { Text("所有接口") }
         }
         Text("所有接口可能包含移动网络或 VPN；仅绑定不代表外部设备可达。Root 透明代理模式拒绝非本机普通请求。",
@@ -121,7 +124,7 @@ internal fun ListenerSettingsCard(
         }
         Text("可选推荐：127.0.0.2（IPv4 回环）与 fd6b:2a91:84f0::2（IPv6 ULA，需要配置到本机）。" +
             "应用后 HTTPS 证书会自动包含已配置的监听 IP，不包含端口。" +
-            "Root 透明重定向仍需使用 127.0.0.1。",
+            "Root 透明重定向仍需使用 $LOOPBACK_IPV4。",
             style = MaterialTheme.typography.bodySmall)
         TextButton({
             runCatching {
@@ -132,10 +135,10 @@ internal fun ListenerSettingsCard(
                 .onFailure { message = it.message ?: "端口必须为数字。" }
         }, enabled = !busy) { Text("地址不存在？创建并应用…") }
         OutlinedTextField(ipv4, { ipv4 = it }, enabled = !busy, singleLine = true,
-            label = { Text("IPv4 监听地址") }, placeholder = { Text("127.0.0.1") },
+            label = { Text("IPv4 监听地址") }, placeholder = { Text(LOOPBACK_IPV4) },
             supportingText = { Text("留空关闭 IPv4；Root 重定向需要 IPv4 回环监听。") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(ipv6, { ipv6 = it }, enabled = !busy, singleLine = true,
-            label = { Text("IPv6 监听地址") }, placeholder = { Text("::1") },
+            label = { Text("IPv6 监听地址") }, placeholder = { Text(LOOPBACK_IPV6) },
             supportingText = { Text("留空关闭 IPv6；不需要填写方括号。") }, modifier = Modifier.fillMaxWidth())
         if (lan) {
             Text("以下为当前网卡地址，切换网络后可能变化；选择地址只修改对应协议的草稿。",
