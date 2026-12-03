@@ -89,8 +89,8 @@ public class WebServerUtils {
 
     /** Whether the web server listens on all interfaces (LAN). Default false. */
     public static boolean isBindAll(Context context) {
-        return context.getSharedPreferences(PREFS_WS, Context.MODE_PRIVATE)
-                .getBoolean(PREF_BIND_ALL, false);
+        ListenerSettings settings = getListenerSettings(context);
+        return "0.0.0.0".equals(settings.ipv4) && "::".equals(settings.ipv6);
     }
 
     public static String getBindAddress(Context context) {
