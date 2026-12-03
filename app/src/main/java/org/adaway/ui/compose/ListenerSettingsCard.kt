@@ -30,6 +30,9 @@ import kotlinx.coroutines.withContext
 import org.adaway.util.ListenerSettings
 import org.adaway.util.WebServerUtils
 
+private const val LOOPBACK_IPV4 = "127.0.0.1"
+private const val LOOPBACK_IPV6 = "::1"
+
 @Composable
 internal fun ListenerSettingsCard(
     checkSettings: (android.content.Context, ListenerSettings) -> String = WebServerUtils::checkListenerSettings,
@@ -69,8 +72,16 @@ internal fun ListenerSettingsCard(
             if (!busy && id == probeGeneration) message = report
         }
     }
-    fun act(apply: Boolean, createMissing: Boolean = false, confirmed: ListenerSettings? = null) {
-        val settings = confirmed ?: runCatching { ListenerSettings(ipv4, ipv6, http.toInt(), https.toInt()) }
+    fun act(apply: Boolean, createMissing: Boolean = false, confirmed: ListenerSettings? = null, portsOnly: Boolean = false) {
+        val current = WebServerUtils.getListenerSettings(context)
+        val settings = confirmed ?: runCatching {
+            when {
+                !apply -> ListenerSettings(ipv4, ipv6, http.toInt(), https.toInt())
+                portsOnly -> if (current.explicitPair) ListenerSettings(current.ipv4, current.ipv6, http.toInt(), https.toInt())
+                    else ListenerSettings(current.address, current.all, http.toInt(), https.toInt())
+                else -> ListenerSettings(ipv4, ipv6, current.http, current.https)
+            }
+        }
             .getOrElse { message = it.message ?: "端口必须为数字。"; return }
         probeGeneration++
         // Applying may restart and roll back even when the saved values end up unchanged.
@@ -78,7 +89,8 @@ internal fun ListenerSettingsCard(
         busy = true
         scope.launch {
             message = runCatching { withContext(Dispatchers.IO) {
-                if (apply) applySettings(context, settings, createMissing, autoCreate)
+                if (apply) applySettings(context, settings, createMissing,
+                    if (portsOnly) WebServerUtils.isListenerAutoCreate(context) else autoCreate)
                 else checkSettings(context, settings)
             } }.getOrElse { "操作失败：${it.message ?: "请检查 Root 授权"}" }
             busy = false
@@ -92,30 +104,41 @@ internal fun ListenerSettingsCard(
             dismissButton = { TextButton({ createConfirmation = null }) { Text("取消") } })
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("监听地址", style = MaterialTheme.typography.titleSmall)
+        Text("服务访问范围", style = MaterialTheme.typography.titleSmall)
+        Text(when {
+            ipv4 == "0.0.0.0" && ipv6 == "::" -> "所有接口（待应用或已配置；不是仅局域网）"
+            ipv4 == LOOPBACK_IPV4 && ipv6 == LOOPBACK_IPV6 -> "仅本机"
+            else -> "自定义监听地址"
+        }, style = MaterialTheme.typography.bodyMedium)
         Text("推荐使用本机回环地址，适合设备自身的广告响应；管理端口始终仅本机可访问。",
             style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton({ ipv4 = "127.0.0.1"; ipv6 = "::1" }, enabled = !busy) { Text("仅本机（推荐）") }
-            TextButton({ lan = !lan }, enabled = !busy) { Text(if (lan) "收起网卡" else "选择网卡") }
+            OutlinedButton({ ipv4 = LOOPBACK_IPV4; ipv6 = LOOPBACK_IPV6 }, enabled = !busy) { Text("仅本机（推荐）") }
+            OutlinedButton({ ipv4 = "0.0.0.0"; ipv6 = "::" }, enabled = !busy) { Text("所有接口") }
         }
+        Text("所有接口可能包含移动网络或 VPN；仅绑定不代表外部设备可达。Root 透明代理模式拒绝非本机普通请求。",
+            style = MaterialTheme.typography.bodySmall)
+        TextButton({ lan = !lan }, enabled = !busy) { Text(if (lan) "收起网络地址" else "选择网络地址（高级）") }
         TextButton({ ipv4 = "127.0.0.2"; ipv6 = "fd6b:2a91:84f0::2" }, enabled = !busy) {
             Text("进阶双地址示例")
         }
         Text("可选推荐：127.0.0.2（IPv4 回环）与 fd6b:2a91:84f0::2（IPv6 ULA，需要配置到本机）。" +
             "应用后 HTTPS 证书会自动包含已配置的监听 IP，不包含端口。" +
-            "Root 透明重定向仍需使用 127.0.0.1。",
+            "Root 透明重定向仍需使用 $LOOPBACK_IPV4。",
             style = MaterialTheme.typography.bodySmall)
         TextButton({
-            runCatching { ListenerSettings(ipv4, ipv6, http.toInt(), https.toInt()) }
+            runCatching {
+                val current = WebServerUtils.getListenerSettings(context)
+                ListenerSettings(ipv4, ipv6, current.http, current.https)
+            }
                 .onSuccess { createConfirmation = it }
                 .onFailure { message = it.message ?: "端口必须为数字。" }
         }, enabled = !busy) { Text("地址不存在？创建并应用…") }
         OutlinedTextField(ipv4, { ipv4 = it }, enabled = !busy, singleLine = true,
-            label = { Text("IPv4 监听地址") }, placeholder = { Text("127.0.0.1") },
+            label = { Text("IPv4 监听地址") }, placeholder = { Text(LOOPBACK_IPV4) },
             supportingText = { Text("留空关闭 IPv4；Root 重定向需要 IPv4 回环监听。") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(ipv6, { ipv6 = it }, enabled = !busy, singleLine = true,
-            label = { Text("IPv6 监听地址") }, placeholder = { Text("::1") },
+            label = { Text("IPv6 监听地址") }, placeholder = { Text(LOOPBACK_IPV6) },
             supportingText = { Text("留空关闭 IPv6；不需要填写方括号。") }, modifier = Modifier.fillMaxWidth())
         if (lan) {
             Text("以下为当前网卡地址，切换网络后可能变化；选择地址只修改对应协议的草稿。",
@@ -126,14 +149,16 @@ internal fun ListenerSettingsCard(
                 }
             }
             if (suggestions.isEmpty()) Text("未发现可用的局域网地址。", style = MaterialTheme.typography.bodySmall)
-            TextButton({ ipv4 = "0.0.0.0"; ipv6 = "::" }, enabled = !busy) { Text("所有网卡（允许局域网访问）") }
         }
+        Text("端口设置（独立应用）", style = MaterialTheme.typography.titleSmall)
+        Text("选择网络地址不会应用端口草稿；端口修改也不会应用地址草稿。", style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(http, { http = it }, enabled = !busy, singleLine = true,
                 label = { Text("HTTP 端口") }, modifier = Modifier.weight(1f))
             OutlinedTextField(https, { https = it }, enabled = !busy, singleLine = true,
                 label = { Text("HTTPS 端口") }, modifier = Modifier.weight(1f))
         }
+        OutlinedButton({ act(true, portsOnly = true) }, enabled = !busy) { Text("应用端口") }
         Row {
             Checkbox(checked = autoCreate, onCheckedChange = { autoCreate = it }, enabled = !busy)
             Column {
@@ -144,7 +169,7 @@ internal fun ListenerSettingsCard(
         Text(message, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("listener-message"))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton({ act(false) }, enabled = !busy) { Text("检测冲突") }
-            Button({ act(true) }, enabled = !busy) { Text(if (busy) "正在处理…" else "应用并重启") }
+            Button({ act(true) }, enabled = !busy) { Text(if (busy) "正在处理…" else "应用监听地址") }
         }
         AdGuardArrivalCard(enabled = !busy && !diagnostics.busy, configurationRevision = configurationRevision,
             claimDiagnostic = diagnostics::claim, releaseDiagnostic = diagnostics::release)
