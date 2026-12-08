@@ -211,6 +211,28 @@ class PreviewFeedTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.stable()
 
+
+    def test_stable_cli_writes_complete_manifest_and_preserves_previous_on_failure(self):
+        import json
+        for abi in feed.TARGETS:
+            self.stable_package(abi)
+        (self.assets / 'RELEASE-NOTES.md').write_text('Stable notes', encoding='utf-8')
+        target = self.assets / 'manifest.json'
+        previous = Path.cwd()
+        os.chdir(self.temp.name)
+        try:
+            with patch.dict(os.environ, STABLE_TAG='6.7.6.900', GITHUB_SHA=SOURCE):
+                feed.main(stable=True)
+                valid = target.read_bytes()
+                self.assertEqual('stable', json.loads(valid)['channel'])
+                (self.assets / feed.STABLE_NAMES['riscv64']).unlink()
+                with self.assertRaises(ValueError):
+                    feed.main(stable=True)
+                self.assertEqual(valid, target.read_bytes())
+                self.assertFalse((self.assets / 'manifest.json.tmp').exists())
+        finally:
+            os.chdir(previous)
+
     def test_failed_preparation_keeps_previous_manifest(self):
         self.package('arm64-v8a')
         self.package('riscv64', code=999)
