@@ -13,6 +13,10 @@ on:
       - 'tools/test_android_release_version.py'
       - 'tools/select-artifact-cleanup.py'
       - 'tools/test-artifact-cleanup.py'
+      - 'tools/prepare-preview-feed.py'
+      - 'tools/test_prepare_preview_feed.py'
+      - 'tools/compare_apk_signers.py'
+      - 'tools/verify_webserver_apk.py'
       - 'tools/check_stats_contract.py'
       - 'tools/test_check_stats_contract.py'
       - 'docs/windows-core-contract.md'
@@ -31,6 +35,10 @@ on:
       - 'tools/test_android_release_version.py'
       - 'tools/select-artifact-cleanup.py'
       - 'tools/test-artifact-cleanup.py'
+      - 'tools/prepare-preview-feed.py'
+      - 'tools/test_prepare_preview_feed.py'
+      - 'tools/compare_apk_signers.py'
+      - 'tools/verify_webserver_apk.py'
       - 'tools/check_stats_contract.py'
       - 'tools/test_check_stats_contract.py'
       - 'docs/windows-core-contract.md'
@@ -110,3 +118,6 @@ jobs:
 
       - name: Test APK artifact cleanup isolation
         run: python3 tools/test-artifact-cleanup.py
+
+      - name: Test stable and preview ABI manifest preparation
+        run: python3 -m unittest discover -s tools -p 'test_prepare_preview_feed.py'
