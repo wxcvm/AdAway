@@ -65,3 +65,22 @@ mismatch. API 30/35 model tests use controlled compatible manifests and fake
 downloads; they do not install an update. A host archive check or an x86 emulator
 does not establish installation, native startup, or network behavior on a real
 RISC-V Android device.
+
+
+## Stable candidate manifest preparation (not publication)
+
+After three production-signed APKs have been independently verified against the
+published signer with apksigner, stage the exact APK filenames above together
+with APK-IDENTITY.txt / APK-SIGNATURE.txt for ARM64 and the matching
+-x86_64 / -riscv64 report filenames, plus RELEASE-NOTES.md, under release-assets.
+Use the numeric release tag matching the shared version name and exact source SHA:
+
+    STABLE_TAG=6.7.6.900 GITHUB_SHA=ACTUAL_40_HEX_COMMIT python3 tools/prepare-preview-feed.py --stable
+
+Replace the example tag and SHA with the actual candidate values. This only
+writes manifest.json locally after checking all three package/report sets,
+version/tag parity, signer report consistency, native ELF layout and digests.
+It preserves the prior manifest on validation failure. The reports are not
+themselves cryptographic signature verification. The existing formal publishing
+workflow is still ARM64-only: this tool does not enable or publish the new
+channel, create releases, or prove physical-device runtime.
