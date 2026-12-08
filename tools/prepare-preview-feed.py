@@ -115,13 +115,20 @@ def prepare_stable(assets, tag, source, changelog):
     return dict(channel='stable', tag=tag, **legacy, artifacts=entries, changelog=changelog)
 
 
-def main():
+def main(*, stable=False):
     assets = Path('release-assets')
-    doc = prepare(assets, os.environ['PREVIEW_TAG'], os.environ['GITHUB_SHA'])
+    if stable:
+        doc = prepare_stable(assets, os.environ['STABLE_TAG'], os.environ['GITHUB_SHA'],
+                             (assets / 'RELEASE-NOTES.md').read_text(encoding='utf-8'))
+    else:
+        doc = prepare(assets, os.environ['PREVIEW_TAG'], os.environ['GITHUB_SHA'])
     stage = assets / 'manifest.json.tmp'
     stage.write_text(json.dumps(doc, indent=2) + '\n', encoding='utf-8')
     stage.replace(assets / 'manifest.json')
 
 
 if __name__ == '__main__':
-    main()
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--stable', action='store_true', help='Prepare a local stable candidate manifest only')
+    main(stable=parser.parse_args().stable)
