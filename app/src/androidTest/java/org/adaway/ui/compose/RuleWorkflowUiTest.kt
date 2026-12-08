@@ -20,6 +20,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.adaway.R
 import org.adaway.db.entity.HostListItem
 import org.adaway.db.entity.ListType
@@ -32,7 +33,12 @@ import org.junit.Test
 
 /** Actual production components with fixed data; never launches root or network operations. */
 class RuleWorkflowUiTest {
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    // Keep recomposition queued on the test clock when real backend IO resumes.
+    // The default unconfined dispatcher can resume a pending frame on an IO
+    // worker (API 35 CalledFromWrongThreadException in the integrated UI run).
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>(
+        effectContext = StandardTestDispatcher()
+    )
 
     @Test fun fullHistoryFamilyFilterFindsAnOlderRequestAndItsObservationIdentity() {
         var browser: QueryLogBrowser? = null
