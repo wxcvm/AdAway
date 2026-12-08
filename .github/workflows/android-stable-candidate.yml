@@ -10,11 +10,7 @@ on:
       - 'tools/verify_webserver_apk*'
       - 'tools/compare_apk_signers.py'
       - 'tools/android_release_version.py'
-      - 'app/**'
-      - 'webserver/**'
-      - 'tcpdump/**'
-      - 'gradle/**'
-      - '*.gradle'
+  # Keep the expensive full candidate build opt-in for ordinary app changes.
   workflow_dispatch:
 
 permissions:
