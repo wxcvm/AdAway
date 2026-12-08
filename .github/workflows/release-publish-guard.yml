@@ -11,6 +11,8 @@ on:
       - 'gradle/libs.versions.toml'
       - 'tools/android_release_version.py'
       - 'tools/test_android_release_version.py'
+      - 'tools/select-artifact-cleanup.py'
+      - 'tools/test-artifact-cleanup.py'
       - 'tools/check_stats_contract.py'
       - 'tools/test_check_stats_contract.py'
       - 'docs/windows-core-contract.md'
@@ -27,6 +29,8 @@ on:
       - 'gradle/libs.versions.toml'
       - 'tools/android_release_version.py'
       - 'tools/test_android_release_version.py'
+      - 'tools/select-artifact-cleanup.py'
+      - 'tools/test-artifact-cleanup.py'
       - 'tools/check_stats_contract.py'
       - 'tools/test_check_stats_contract.py'
       - 'docs/windows-core-contract.md'
@@ -56,8 +60,8 @@ jobs:
           assert "if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') || startsWith(github.ref, 'refs/tags/v')" in data, 'Unconditional in-app feed update'
           assert "if: startsWith(github.ref, 'refs/tags/v')" in data, 'Missing tag-only release guard'
           assert data.count('gh release upload android-latest') == 1, 'Unexpected release feed writes'
-          assert "continue-on-error: ${{ !startsWith(github.ref, 'refs/tags/v') }}" in data, 'Tagged APK upload must be mandatory'
-          assert "name: ${{ startsWith(github.ref, 'refs/tags/v') && 'ADBlock-release-signed-tagged' || 'ADBlock-release-signed' }}" in data, 'Tagged APK must be isolated from development cleanup'
+          assert "continue-on-error: "+ "$" + "{{ !startsWith(github.ref, 'refs/tags/v') }}" in data, 'Tagged APK upload must be mandatory'
+          assert "name: "+ "$" + "{{ startsWith(github.ref, 'refs/tags/v') && 'ADBlock-release-signed-tagged' || 'ADBlock-release-signed' }}" in data, 'Tagged APK must be isolated from development cleanup'
           assert 'name: ADBlock-release-signed-tagged\n          path: release-assets' in data, 'Tag release job must consume tagged artifact'
           preview = Path('.github/workflows/progress-preview.yml').read_text()
           for required in (
@@ -103,3 +107,6 @@ jobs:
       - name: Test APK signer fingerprint compatibility across Build Tools versions
         run: python3 -m unittest discover -s tools -p 'test_compare_apk_signers.py'
 
+
+      - name: Test APK artifact cleanup isolation
+        run: python3 tools/test-artifact-cleanup.py
