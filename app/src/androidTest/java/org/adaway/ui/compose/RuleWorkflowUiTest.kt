@@ -36,6 +36,7 @@ class RuleWorkflowUiTest {
     // Keep recomposition queued on the test clock when real backend IO resumes.
     // The default unconfined dispatcher can resume a pending frame on an IO
     // worker (API 35 CalledFromWrongThreadException in the integrated UI run).
+    @OptIn(ExperimentalTestApi::class)
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>(
         effectContext = StandardTestDispatcher()
     )
