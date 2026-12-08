@@ -21,3 +21,9 @@ Status: candidate preparation only; no release approval. Baseline reviewed: f337
 Ordinary master pushes must remain build-only. Do not push v* tags, preview/release-* branches or dispatch publishing workflows during candidate preparation. The public stable pointer android-latest and opt-in android-preview are separate. Preserve package com.wxcvm.Adaway and production signer. Candidate version number follows the existing version generator; do not claim a date or completed release from CI alone.
 
 Record exact commit, build run, artifacts, manual device evidence and reviewer approval before release. An unchecked item is not a pass.
+
+## Candidate engineering evidence
+
+- Release artifact handoff and stable/preview manifest preparation: [release safety CI #105](https://github.com/wxcvm/AdAway/actions/runs/48077947209) passed at d05ebc51d1869ea62144170f3d27a7feb8ffcee7. This run used synthetic APK/ELF fixtures; it did not build or sign production APKs.
+- The new Android stable ABI candidate verification workflow assembles Release APKs with the same stable versionName/versionCode for ARM64, x86_64 and RISC-V, checks native executable provenance before and after signing with an ephemeral CI-only key, and exercises the complete stable manifest generator. Its token is read-only; it does not access production signing secrets or publish releases/feeds. Only verification evidence, not APKs or a consumable update manifest, is uploaded. Its initial CI result is pending.
+- Actual stable publication is still ARM64-only. Integrating production signing, publishing the exact immutable three-ABI asset set, and preserving legacy ARM64 compatibility require a separate verified change. Run candidate verification again at the final integrated SHA and separately perform physical-device acceptance. Never distribute the ephemeral-key packages.
