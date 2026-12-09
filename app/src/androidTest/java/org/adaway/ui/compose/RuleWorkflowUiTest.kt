@@ -144,18 +144,28 @@ class RuleWorkflowUiTest {
         @Volatile var fail = false
         @Volatile var acknowledged = false
         @Volatile var failRules = false
-        override fun load() = policy
+        private fun assertBackendOffMain() {
+            assertTrue("Blocking content backend must stay off the UI thread",
+                android.os.Looper.myLooper() != android.os.Looper.getMainLooper())
+        }
+        override fun load(): org.adaway.util.ContentResponseSettings {
+            assertBackendOffMain()
+            return policy
+        }
         override fun loadRules(): String {
+            assertBackendOffMain()
             if (failRules) throw java.io.IOException("fixture rule file unreadable")
             return ruleText
         }
         override fun save(settings: org.adaway.util.ContentResponseSettings): Boolean {
+            assertBackendOffMain()
             saves.incrementAndGet()
             if (fail) throw java.io.IOException("fixture storage unavailable")
             policy = settings
             return acknowledged
         }
         override fun saveRules(text: String): String {
+            assertBackendOffMain()
             ruleSaves.incrementAndGet()
             ruleText = org.adaway.util.ContentResponseRules.validate(text)
             return ruleText

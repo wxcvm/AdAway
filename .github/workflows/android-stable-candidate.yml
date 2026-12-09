@@ -1,0 +1,191 @@
+name: Android stable ABI candidate verification
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - '.github/workflows/android-stable-candidate.yml'
+      - 'tools/prepare-preview-feed.py'
+      - 'tools/test_prepare_preview_feed.py'
+      - 'tools/verify_webserver_apk*'
+      - 'tools/compare_apk_signers.py'
+      - 'tools/android_release_version.py'
+  # Keep the expensive full candidate build opt-in for ordinary app changes.
+  workflow_dispatch:
+    inputs:
+      verify_production_signer:
+        description: 'Verify actual production signing identity; evidence only, no publication'
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stable-candidate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CANDIDATE_ABIS: 'arm64-v8a x86_64 riscv64'
+    steps:
+      - name: Reject production signer requests on unreviewed refs
+        if: github.event_name == 'workflow_dispatch' && inputs.verify_production_signer && github.ref != 'refs/heads/master'
+        run: exit 1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Restore pinned OpenSSL builds
+        uses: actions/cache@v4
+        with:
+          path: webserver/build/official-openssl
+          key: stable-candidate-openssl-ndk28-${{ runner.os }}-${{ hashFiles('webserver/scripts/build-official-openssl.sh') }}
+      - name: Check release contracts
+        run: |
+          python3 tools/check_stats_contract.py
+          python3 -m unittest discover -s tools -p 'test_prepare_preview_feed.py'
+          python3 tools/verify_webserver_apk_test.py
+      - name: Prepare same optimized assets as production
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -c "import PIL" 2>/dev/null || pip3 install pillow -q --break-system-packages
+          python3 tools/compress_block_images.py
+      - name: Build all stable-version APKs and verify real generated native binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;28.1.13356709'
+          version_name=$(python3 tools/android_release_version.py stable "$GITHUB_RUN_NUMBER")
+          version_code=$(($(date -u +%s) - 1577836800))
+          echo "STABLE_TAG=$version_name" >> "$GITHUB_ENV"
+          echo "CANDIDATE_VERSION_CODE=$version_code" >> "$GITHUB_ENV"
+          for abi in $CANDIDATE_ABIS; do
+            stage="$RUNNER_TEMP/stable-candidate-$abi"
+            mkdir -p "$stage"
+            tasks=(:app:assembleRelease)
+            if [[ "$abi" == arm64-v8a ]]; then tasks=(:app:testDebugUnitTest "${tasks[@]}"); fi
+            ./gradlew "${tasks[@]}" --no-daemon --max-workers=2 \
+              -PversionName="$version_name" -PversionCode="$version_code" \
+              -PnativeAbi="$abi" -Pandroid.injected.build.abi="$abi"
+            python3 tools/verify_webserver_apk.py --apk-root app/build --variant release --abi "$abi" \
+              --executable "webserver/build/generated/webserverJniLibs/release/$abi/libwebserver_exec.so" \
+              --write-apk-path-file "$stage/verified-apk.txt" | tee "$stage/NATIVE-VERIFICATION.txt"
+            cp -- "$(cat "$stage/verified-apk.txt")" "$stage/unsigned.apk"
+            cp -- "webserver/build/generated/webserverJniLibs/release/$abi/libwebserver_exec.so" "$stage/libwebserver_exec.so"
+            cp -- "tcpdump/build/generated/tcpdumpJniLibs/release/$abi/libtcpdump_exec.so" "$stage/libtcpdump_exec.so"
+            if [[ "$abi" == riscv64 ]]; then
+              cp -- "webserver/build/intermediates/ndkBuild/release/obj/local/riscv64/libandroidx.graphics.path.so" "$stage/libandroidx.graphics.path.so"
+            fi
+          done
+      - name: Verify candidate signing and manifest without publication
+        shell: bash
+        env:
+          PRODUCTION_SIGNING: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.verify_production_signer }}
+          SIGNING_KEYSTORE_BASE64: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.verify_production_signer && secrets.SIGNING_KEYSTORE_BASE64 || '' }}
+          SIGNING_STORE_PASSWORD: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.verify_production_signer && secrets.SIGNING_STORE_PASSWORD || '' }}
+          SIGNING_KEY_ALIAS: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.verify_production_signer && secrets.SIGNING_KEY_ALIAS || '' }}
+          SIGNING_KEY_PASSWORD: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.verify_production_signer && secrets.SIGNING_KEY_PASSWORD || '' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets candidate-evidence
+          keystore="$RUNNER_TEMP/candidate-signing.jks"
+          trap 'rm -f "$keystore"; rm -rf release-assets' EXIT
+          umask 077
+          if [[ "$PRODUCTION_SIGNING" == true ]]; then
+            for var in SIGNING_KEYSTORE_BASE64 SIGNING_STORE_PASSWORD SIGNING_KEY_ALIAS SIGNING_KEY_PASSWORD; do
+              if [[ -z "${!var:-}" ]]; then
+                echo "::error::production signing secret $var unavailable"; exit 1
+              fi
+            done
+            printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$keystore"
+            test -s "$keystore"
+            export SIGNING_STORE_PASSWORD SIGNING_KEY_PASSWORD
+          else
+            # Ephemeral test key; never the production identity.
+            keytool -genkeypair -alias ci-candidate -keyalg RSA -keysize 2048 \
+              -validity 2 -dname 'CN=CI candidate only' -storetype PKCS12 \
+              -keystore "$keystore" -storepass candidate-only -keypass candidate-only
+            export SIGNING_STORE_PASSWORD=candidate-only SIGNING_KEY_PASSWORD=candidate-only
+            SIGNING_KEY_ALIAS=ci-candidate
+          fi
+          bt=""
+          while IFS= read -r candidate; do
+            if [[ -x "$candidate/apksigner" && -x "$candidate/aapt" ]]; then
+              bt="$candidate"; break
+            fi
+          done < <(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -Vr)
+          test -n "$bt"
+          if [[ "$PRODUCTION_SIGNING" == true ]]; then
+            reference="$RUNNER_TEMP/stable-signing-reference"
+            mkdir -p "$reference"
+            stable_tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+            [[ "$stable_tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            gh release download "$stable_tag" --repo "$GITHUB_REPOSITORY" \
+              --pattern ADBlock-latest.apk --dir "$reference"
+            "$bt/apksigner" verify --verbose --print-certs "$reference/ADBlock-latest.apk" > "$reference/signer.txt"
+            "$bt/aapt" dump badging "$reference/ADBlock-latest.apk" > "$reference/identity.txt"
+            grep -Fq "package: name='com.wxcvm.Adaway'" "$reference/identity.txt"
+            stable_code=$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" "$reference/identity.txt" | head -1)
+            test "$CANDIDATE_VERSION_CODE" -gt "$stable_code"
+          fi
+          for abi in $CANDIDATE_ABIS; do
+            case "$abi" in
+              arm64-v8a) name=ADBlock-latest.apk; suffix='' ;;
+              x86_64) name=ADBlock-x86_64.apk; suffix=-x86_64 ;;
+              riscv64) name=ADBlock-riscv64.apk; suffix=-riscv64 ;;
+              *) exit 1 ;;
+            esac
+            stage="$RUNNER_TEMP/stable-candidate-$abi"
+            apk="release-assets/$name"
+            "$bt/apksigner" sign --ks "$keystore" --ks-pass env:SIGNING_STORE_PASSWORD \
+              --ks-key-alias "$SIGNING_KEY_ALIAS" --key-pass env:SIGNING_KEY_PASSWORD \
+              --out "$apk" "$stage/unsigned.apk"
+            "$bt/apksigner" verify --verbose --print-certs "$apk" > "release-assets/APK-SIGNATURE$suffix.txt"
+            if [[ "$PRODUCTION_SIGNING" == true ]]; then
+              python3 tools/compare_apk_signers.py "$reference/signer.txt" "release-assets/APK-SIGNATURE$suffix.txt"
+            fi
+            "$bt/aapt" dump badging "$apk" > "release-assets/APK-IDENTITY$suffix.txt"
+            grep -Fq "versionCode='$CANDIDATE_VERSION_CODE' versionName='$STABLE_TAG'" "release-assets/APK-IDENTITY$suffix.txt"
+            python3 tools/verify_webserver_apk.py --apk "$apk" --variant release --abi "$abi" \
+              --executable "$stage/libwebserver_exec.so" --tcpdump-executable "$stage/libtcpdump_exec.so" \
+              --graphics-path-library "$stage/libandroidx.graphics.path.so" \
+              | tee "candidate-evidence/NATIVE-VERIFICATION-$abi.txt"
+          done
+          printf '%s\n' 'CI candidate only; not an approved release.' > release-assets/RELEASE-NOTES.md
+          python3 tools/prepare-preview-feed.py --stable
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          manifest = Path('release-assets/manifest.json')
+          doc = json.loads(manifest.read_text())
+          assert set(doc['artifacts']) == {'arm64-v8a', 'x86_64', 'riscv64'}
+          # Do not export a consumable update manifest with fictional release URLs.
+          status = ('verified against published production signer; not approved for publication'
+                    if os.environ.get('PRODUCTION_SIGNING') == 'true'
+                    else 'verified with disposable CI key; not production-signed')
+          evidence = dict(status=status,
+                          source=doc['sourceCommit'], version=doc['version'],
+                          versionCode=doc['versionCode'],
+                          manifestSha256=hashlib.sha256(manifest.read_bytes()).hexdigest(),
+                          packages={abi: {k: v for k, v in item.items() if k != 'downloadUrl'}
+                                    for abi, item in doc['artifacts'].items()})
+          Path('candidate-evidence/verification.json').write_text(json.dumps(evidence, indent=2)+'\n')
+          PY
+      - name: Preserve verification evidence only
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-stable-candidate-evidence
+          path: candidate-evidence/
+          if-no-files-found: error
+          retention-days: 14

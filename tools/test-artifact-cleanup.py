@@ -15,7 +15,8 @@ class RetentionTest(unittest.TestCase):
                                         (2, "android-rule-workflow-ui", 21),
                                         (3, "ADBlock-release-signed", 20),
                                         (4, "room-transaction-api35", 19),
-                                        (5, "native-sanitizers", 18)]]
+                                        (5, "native-sanitizers", 18),
+                                        (6, "ADBlock-release-signed-tagged", 17)]]
         self.assertEqual([1], cleanup.deletion_ids(dict(artifacts=records)))
 
     def test_no_release_artifacts_means_no_deletions(self):

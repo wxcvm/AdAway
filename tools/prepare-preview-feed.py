@@ -1,4 +1,4 @@
-"""Emit a fail-closed multi-ABI preview feed after production signing checks.
+"""Emit fail-closed multi-ABI manifests after production signing checks.
 
 Top-level ARM64 fields remain compatible with released clients. These report and
 package checks supplement the workflow's real apksigner/stable-signer checks.
@@ -18,13 +18,15 @@ TARGETS = {
     'x86_64': ('x86_64', '-x86_64', 30),
     'riscv64': ('riscv64', '-riscv64', 35),
 }
+STABLE_NAMES = {'arm64-v8a': 'ADBlock-latest.apk', 'x86_64': 'ADBlock-x86_64.apk',
+                'riscv64': 'ADBlock-riscv64.apk'}
 PACKAGE = 'com.wxcvm.Adaway'
 IDENTITY = re.compile(r"^package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']+)'", re.MULTILINE)
 
 
-def artifact(assets, abi, tag, source):
+def artifact(assets, abi, tag, source, *, stable=False):
     slug, suffix, minimum = TARGETS[abi]
-    apk = assets / f'AdAway-preview-{slug}.apk'
+    apk = assets / (STABLE_NAMES[abi] if stable else f'AdAway-preview-{slug}.apk')
     identity = (assets / f'APK-IDENTITY{suffix}.txt').read_text(encoding='utf-8')
     package = IDENTITY.search(identity)
     sdk = re.search(r"^sdkVersion:'([0-9]+)'$", identity, re.MULTILINE)
@@ -33,8 +35,9 @@ def artifact(assets, abi, tag, source):
         raise ValueError(f'Invalid production package/minSdk identity for {abi}')
     if not native or re.findall(r"'([^']+)'", native[1]) != [abi]:
         raise ValueError(f'Badging ABI does not match {abi}')
-    if not 0 < int(package[2]) <= 2147483647 or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]+', package[3]):
-        raise ValueError(f'Invalid production preview version for {abi}')
+    pattern = r'[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' if stable else r'[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]+'
+    if not 0 < int(package[2]) <= 2147483647 or not re.fullmatch(pattern, package[3]):
+        raise ValueError(f'Invalid production version for {abi}')
     if not 0 < apk.stat().st_size <= 64 * 1024 * 1024:
         raise ValueError(f'Package exceeds updater resource bounds: {abi}')
     with zipfile.ZipFile(apk) as archive:
@@ -86,13 +89,46 @@ def prepare(assets, tag, source):
                 changelog='日志改为全部保留历史筛选与固定快照完整导出；补齐请求编号、IPv6实际状态说明，修复可见占位重复计数与应用放行/转发漏计。覆盖原安装的三架构预览；真机与RISC-V运行仍待验收。')
 
 
-def main():
+def prepare_stable(assets, tag, source, changelog):
+    """Prepare a complete stable candidate; never upload or modify a feed."""
+    assets = Path(assets)
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+', tag) or not re.fullmatch(r'[0-9a-f]{40}', source):
+        raise ValueError('Invalid immutable stable tag or source commit')
+    if not isinstance(changelog, str) or not changelog.strip():
+        raise ValueError('Stable release notes are required')
+    if {p.name for p in assets.glob('*.apk')} != set(STABLE_NAMES.values()):
+        raise ValueError('Expected exactly three stable ABI packages')
+    entries, signers = {}, set()
+    for abi, (_, suffix, _) in TARGETS.items():
+        paths = [assets / STABLE_NAMES[abi], assets / f'APK-IDENTITY{suffix}.txt',
+                 assets / f'APK-SIGNATURE{suffix}.txt']
+        if not all(path.is_file() and not path.is_symlink() for path in paths):
+            raise ValueError(f'Incomplete stable artifact/report set: {abi}')
+        entries[abi], signer = artifact(assets, abi, tag, source, stable=True)
+        signers.add(signer)
+    legacy = entries['arm64-v8a']
+    if len(signers) != 1:
+        raise ValueError('Stable package signers differ')
+    if any(entry['version'] != tag or entry['versionCode'] != legacy['versionCode']
+           for entry in entries.values()):
+        raise ValueError('Stable tag, version and versionCode must match across ABIs')
+    return dict(channel='stable', tag=tag, **legacy, artifacts=entries, changelog=changelog)
+
+
+def main(*, stable=False):
     assets = Path('release-assets')
-    doc = prepare(assets, os.environ['PREVIEW_TAG'], os.environ['GITHUB_SHA'])
+    if stable:
+        doc = prepare_stable(assets, os.environ['STABLE_TAG'], os.environ['GITHUB_SHA'],
+                             (assets / 'RELEASE-NOTES.md').read_text(encoding='utf-8'))
+    else:
+        doc = prepare(assets, os.environ['PREVIEW_TAG'], os.environ['GITHUB_SHA'])
     stage = assets / 'manifest.json.tmp'
     stage.write_text(json.dumps(doc, indent=2) + '\n', encoding='utf-8')
     stage.replace(assets / 'manifest.json')
 
 
 if __name__ == '__main__':
-    main()
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--stable', action='store_true', help='Prepare a local stable candidate manifest only')
+    main(stable=parser.parse_args().stable)

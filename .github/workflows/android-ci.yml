@@ -9,8 +9,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') || startsWith(github.ref, 'refs/tags/v')) && 'stable-publication' || github.ref }}
+  cancel-in-progress: ${{ !((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') || startsWith(github.ref, 'refs/tags/v')) }}
 
 jobs:
   build:
@@ -204,101 +204,177 @@ jobs:
             curl -fsS -X DELETE -H "$HDR" "$API/$id" || true
           done
           echo "cleaned old artifact ids: $IDS"
+      # A tagged release has a downstream job that requires this artifact.
+      # Do not publish the update feed if that artifact could not be uploaded.
+      # Ordinary development builds retain best-effort upload and short retention.
       - name: Upload APK
         uses: actions/upload-artifact@v4
-        continue-on-error: true
+        continue-on-error: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         with:
-          name: ADBlock-release-signed
+          name: ${{ startsWith(github.ref, 'refs/tags/v') && 'ADBlock-release-signed-tagged' || 'ADBlock-release-signed' }}
           path: |
             app/build/outputs/apk/release/*.apk
             version.txt
           if-no-files-found: error
-          retention-days: 1
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/v') && 14 || 1 }}
 
-      # NOTE: a "ci-<run_number>" DRAFT release used to be created here. It was
-      # removed on purpose: drafts are invisible to everybody but the owner, the
-      # step swallowed its own errors (|| true) so failures never showed up, and
-      # the in-app update feed step below already publishes every build publicly.
-      # This repository now only gets real releases, created by the "release" job
-      # for v* tags.
+      # Ordinary master pushes keep the existing ARM64 development build.
+      # Explicit publishing events build the other ABIs using the SAME version
+      # generated above, not a different workflow's run number.
+      - name: Prepare complete production-signed stable ABI set
+        if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') || startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          export SIGNING_STORE_PASSWORD SIGNING_KEY_PASSWORD
+          mkdir -p release-assets "$RUNNER_TEMP/stable-reference"
+          keystore="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$keystore"' EXIT
+          test -s "$keystore"
+          version_name=$(cut -d'|' -f1 version.txt)
+          version_code=$(cut -d'|' -f2 version.txt)
+          export STABLE_TAG="$version_name"
+          bt=""
+          while IFS= read -r candidate; do
+            if [[ -x "$candidate/apksigner" && -x "$candidate/aapt" ]]; then
+              bt="$candidate"; break
+            fi
+          done < <(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -Vr)
+          test -n "$bt"
+          # Resolve the actual currently published stable APK through the
+          # established fixed pointer, not GitHub's latest-release ranking.
+          gh release download android-latest --repo "$GITHUB_REPOSITORY" \
+            --pattern ADBlock-latest.apk --pattern manifest.json --dir "$RUNNER_TEMP/stable-reference"
+          "$bt/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/stable-reference/ADBlock-latest.apk" > "$RUNNER_TEMP/stable-reference/signer.txt"
+          "$bt/aapt" dump badging "$RUNNER_TEMP/stable-reference/ADBlock-latest.apk" > "$RUNNER_TEMP/stable-reference/identity.txt"
+          grep -Fq "package: name='com.wxcvm.Adaway'" "$RUNNER_TEMP/stable-reference/identity.txt"
+          old_code=$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" "$RUNNER_TEMP/stable-reference/identity.txt" | head -1)
+          test "$version_code" -gt "$old_code"
+          python3 tools/check-stable-release-order.py --previous "$RUNNER_TEMP/stable-reference/manifest.json" --version "$version_name" --code "$version_code" --reference-code "$old_code"
+          cp app/build/outputs/apk/release/app-release-signed.apk release-assets/ADBlock-latest.apk
+          "$bt/apksigner" verify --verbose --print-certs release-assets/ADBlock-latest.apk > release-assets/APK-SIGNATURE.txt
+          "$bt/aapt" dump badging release-assets/ADBlock-latest.apk > release-assets/APK-IDENTITY.txt
+          python3 tools/compare_apk_signers.py "$RUNNER_TEMP/stable-reference/signer.txt" release-assets/APK-SIGNATURE.txt
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;28.1.13356709'
+          for abi in x86_64 riscv64; do
+            stage="$RUNNER_TEMP/stable-$abi"
+            mkdir -p "$stage"
+            ./gradlew :app:assembleRelease --no-daemon --max-workers=2 \
+              -PversionName="$version_name" -PversionCode="$version_code" \
+              -PnativeAbi="$abi" -Pandroid.injected.build.abi="$abi"
+            python3 tools/verify_webserver_apk.py --apk-root app/build --variant release --abi "$abi" \
+              --executable "webserver/build/generated/webserverJniLibs/release/$abi/libwebserver_exec.so" \
+              --write-apk-path-file "$stage/verified-apk.txt"
+            apk="release-assets/ADBlock-$abi.apk"
+            "$bt/apksigner" sign --ks "$keystore" --ks-pass env:SIGNING_STORE_PASSWORD \
+              --ks-key-alias "$SIGNING_KEY_ALIAS" --key-pass env:SIGNING_KEY_PASSWORD \
+              --out "$apk" "$(cat "$stage/verified-apk.txt")"
+            "$bt/apksigner" verify --verbose --print-certs "$apk" > "release-assets/APK-SIGNATURE-$abi.txt"
+            "$bt/aapt" dump badging "$apk" > "release-assets/APK-IDENTITY-$abi.txt"
+            python3 tools/compare_apk_signers.py "$RUNNER_TEMP/stable-reference/signer.txt" "release-assets/APK-SIGNATURE-$abi.txt"
+            python3 tools/verify_webserver_apk.py --apk "$apk" --variant release --abi "$abi" \
+              --executable "webserver/build/generated/webserverJniLibs/release/$abi/libwebserver_exec.so" \
+              --tcpdump-executable "tcpdump/build/generated/tcpdumpJniLibs/release/$abi/libtcpdump_exec.so" \
+              --graphics-path-library "webserver/build/intermediates/ndkBuild/release/obj/local/$abi/libandroidx.graphics.path.so"
+          done
+          printf 'ADBlock %s (%s), source %s\n' "$version_name" "$version_code" "$GITHUB_SHA" > release-assets/RELEASE-NOTES.md
+          python3 tools/prepare-preview-feed.py --stable
+          cp version.txt release-assets/version.txt
+          (cd release-assets && sha256sum ADBlock-*.apk manifest.json > SHA256SUMS.txt)
 
-      # Publish the freshly built APK to the in-app update feed
-      # (GitHub Releases of this repository, see UpdateModel.RELEASES_REPO).
-      #
-      # The feed has to be readable WITHOUT a token by the installed apps, so it
-      # has to live in a public repository - this one is public, which makes the
-      # built-in GITHUB_TOKEN enough: no personal access token, no secret to
-      # forget, and the step can be fatal again, because if it fails the feed
-      # really was not updated. (Until now the feed was wxcvm/Doh-ECH only, a
-      # repository this workflow cannot write to without a PAT: without the
-      # DOH_ECH_TOKEN secret every run failed, and before that fix five runs in
-      # a row only warned behind continue-on-error while no device could see the
-      # builds.)
-      #
-      # wxcvm/Doh-ECH is still mirrored when the PAT happens to be configured,
-      # because builds installed before this change look only there.
+      - name: Upload complete stable release handoff
+        if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') || startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: ADBlock-stable-multiabi
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Publish to the in-app update feed
-        # A successful merge should only run CI; never push a prerelease
-        # APK to installed users. Tags v* or explicit manual dispatch on
-        # master are intentional publishing events.
         if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') || startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           LEGACY_FEED_TOKEN: ${{ secrets.DOH_ECH_TOKEN }}
+        shell: bash
         run: |
           set -euo pipefail
           VERSION_NAME=$(cut -d'|' -f1 version.txt)
           VERSION_CODE=$(cut -d'|' -f2 version.txt)
-          APK=app/build/outputs/apk/release/app-release-signed.apk
-          cp "$APK" ADBlock-latest.apk
-          SHORT_SHA=$(git rev-parse --short HEAD)
-          printf '{"version":"%s","versionCode":%s,"changelog":"Automatic build %s from %s"}' \
-            "$VERSION_NAME" "$VERSION_CODE" "$SHORT_SHA" "${{ github.repository }}" > manifest.json
+          (cd release-assets && sha256sum -c SHA256SUMS.txt)
+          # Stable publication is serialized at workflow scope. Recheck the
+          # pointer immediately before any public write; never replace a numeric
+          # immutable release or move a newer stable pointer backwards.
+          current=$(mktemp -d)
+          gh release download android-latest --repo "$GITHUB_REPOSITORY" --pattern manifest.json --dir "$current"
+          python3 tools/check-stable-release-order.py --previous "$current/manifest.json" --version "$VERSION_NAME" --code "$VERSION_CODE"
+          if gh release view "$VERSION_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::numeric stable release already exists"; exit 1
+          fi
+          # Refuse reuse of a tag even when its GitHub Release was deleted.
+          set +e
+          git ls-remote --exit-code --tags origin "refs/tags/$VERSION_NAME" >/dev/null
+          tag_status=$?
+          set -e
+          test "$tag_status" -eq 2
+          # Stage as a draft, fetch back all four client-facing files, and
+          # verify them before making the numeric release public. A partial
+          # draft is not an update and must be inspected, never overwritten.
+          gh release create "$VERSION_NAME" release-assets/* \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --latest=false \
+            --title "ADBlock $VERSION_NAME" --notes-file release-assets/RELEASE-NOTES.md
+          downloaded=$(mktemp -d)
+          gh release download "$VERSION_NAME" --repo "$GITHUB_REPOSITORY" \
+            --pattern '*.apk' --pattern manifest.json --dir "$downloaded"
+          python3 tools/verify-stable-handoff.py release-assets "$downloaded"
+          gh release edit "$VERSION_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          # Confirm the pointer is still older after the download verification.
+          rm -f "$current/manifest.json"
+          gh release download android-latest --repo "$GITHUB_REPOSITORY" --pattern manifest.json --dir "$current"
+          python3 tools/check-stable-release-order.py --previous "$current/manifest.json" --version "$VERSION_NAME" --code "$VERSION_CODE"
 
-          # Keep the feed tidy: drop CI releases older than the newest 5 (only
-          # tags matching our build scheme, never hand made releases). Rank by
-          # the build number, not by created_at: bulk-recreated CI releases
-          # share one timestamp and the app ranks the feed the same way.
+          # Legacy fixed-name ARM64 downloads remain supported; the new
+          # manifest points at immutable ABI-specific release attachments.
+          gh release upload android-latest release-assets/ADBlock-latest.apk \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload android-latest release-assets/manifest.json \
+            --repo "$GITHUB_REPOSITORY" --clobber
+
+          # Keep the existing five-build retention policy, only after the
+          # pointer was successfully updated.
           prune() {
             local repo="$1" tag
             for tag in $(gh release list --repo "$repo" --limit 100 \
                            --json tagName,isDraft \
                            --jq '[.[] | select(.isDraft == false) | .tagName
                                   | select(test("^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$"))]
-                                 | sort_by(split(".") | .[-1] | tonumber) | reverse
+                                 | sort_by(split(".") | map(tonumber)) | reverse
                                  | .[5:][]'); do
+              [[ "$tag" != "$VERSION_NAME" ]] || continue
               gh release delete "$tag" --repo "$repo" --cleanup-tag --yes || true
             done
           }
-
-          publish() {
-            local repo="$1"
-            gh release create "$VERSION_NAME" ADBlock-latest.apk manifest.json \
-              --repo "$repo" --title "ADBlock $VERSION_NAME" \
-              --notes "Automatic build $VERSION_NAME (versionCode $VERSION_CODE) from ${{ github.repository }}@$SHORT_SHA" \
-              || gh release upload "$VERSION_NAME" ADBlock-latest.apk manifest.json --repo "$repo" --clobber
-            prune "$repo"
-          }
-
-          publish "${{ github.repository }}"
-
-          # Fixed-tag feed (android-latest): two assets with fixed names that
-          # are overwritten on every build. The app reads manifest.json with a
-          # plain HTTPS GET, so the 60 requests/hour limit of the anonymous
-          # GitHub API cannot break the update check any more (behind a shared
-          # IP the quota is usually already spent, which made every check fail
-          # with HTTP 403 while the network itself was fine).
-          gh release view android-latest --repo "${{ github.repository }}" >/dev/null 2>&1 \
-            || gh release create android-latest --repo "${{ github.repository }}" \
-                 --title "ADBlock 最新版（固定标签）" \
-                 --notes "固定标签：manifest.json 与 ADBlock-latest.apk 每次构建都会被覆盖。应用内更新直接读这两个文件，不经过 REST API，因此不受 60 次/小时限流影响。"
-          gh release upload android-latest ADBlock-latest.apk manifest.json \
-            --repo "${{ github.repository }}" --clobber
-
-          if [ -n "${LEGACY_FEED_TOKEN:-}" ]; then
-            ( export GH_TOKEN="$LEGACY_FEED_TOKEN"; publish wxcvm/Doh-ECH )
+          prune "$GITHUB_REPOSITORY"
+          # Old clients of the separate mirror expect a numeric release and
+          # legacy ARM64 filename. Retain that compatibility without pointing
+          # them at a different repository's ABI metadata.
+          if [[ -n "${LEGACY_FEED_TOKEN:-}" ]]; then
+            mkdir -p legacy-assets
+            cp release-assets/ADBlock-latest.apk legacy-assets/
+            printf '{"version":"%s","versionCode":%s,"changelog":"ADBlock %s"}' "$VERSION_NAME" "$VERSION_CODE" "$VERSION_NAME" > legacy-assets/manifest.json
+            (
+              export GH_TOKEN="$LEGACY_FEED_TOKEN"
+              gh release create "$VERSION_NAME" legacy-assets/* --repo wxcvm/Doh-ECH \
+                --title "ADBlock $VERSION_NAME" --notes-file release-assets/RELEASE-NOTES.md
+              prune wxcvm/Doh-ECH
+            )
           else
-            echo "::notice::DOH_ECH_TOKEN is not set - wxcvm/Doh-ECH was not mirrored. Builds from this commit on read ${{ github.repository }} itself."
+            echo "::notice::DOH_ECH_TOKEN is not set - legacy mirror was not updated."
           fi
 
   release:
@@ -308,37 +384,27 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      actions: read   # REQUIRED for actions/download-artifact
-
+      actions: read
     steps:
       - uses: actions/checkout@v6
-
       - uses: actions/download-artifact@v4
         with:
-          name: ADBlock-release-signed
+          name: ADBlock-stable-multiabi
           path: release-assets
-
-      - name: Prepare release assets
+      - name: Verify exact stable handoff
         run: |
-          # Find the APK and version.txt regardless of nested structure
-          APK_FILE=$(find release-assets -name 'app-release-signed.apk' | head -1)
-          VERSION_FILE=$(find release-assets -name 'version.txt' | head -1)
-          if [ -z "$APK_FILE" ] || [ -z "$VERSION_FILE" ]; then
-            echo "Missing files"
-            find release-assets -type f
-            exit 1
-          fi
-          VERSION_NAME=$(cut -d'|' -f1 "$VERSION_FILE")
-          VERSION_CODE=$(cut -d'|' -f2 "$VERSION_FILE")
-          cp "$APK_FILE" release-assets/ADBlock-latest.apk
-          printf '{"version":"%s","versionCode":%s,"changelog":"ADBlock %s (versionCode %s)"}' "$VERSION_NAME" "$VERSION_CODE" "$VERSION_NAME" "$VERSION_CODE" > release-assets/manifest.json
-
+          cd release-assets
+          sha256sum -c SHA256SUMS.txt
+          test -s ADBlock-latest.apk
+          test -s ADBlock-x86_64.apk
+          test -s ADBlock-riscv64.apk
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: release-assets/*
           generate_release_notes: true
           fail_on_unmatched_files: true
-          make_latest: true
+          # Numeric stable release is the immutable canonical identity.
+          make_latest: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

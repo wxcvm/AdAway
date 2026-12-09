@@ -65,3 +65,40 @@ mismatch. API 30/35 model tests use controlled compatible manifests and fake
 downloads; they do not install an update. A host archive check or an x86 emulator
 does not establish installation, native startup, or network behavior on a real
 RISC-V Android device.
+
+
+## Stable candidate manifest preparation (not publication)
+
+After three production-signed APKs have been independently verified against the
+published signer with apksigner, stage the exact APK filenames above together
+with APK-IDENTITY.txt / APK-SIGNATURE.txt for ARM64 and the matching
+-x86_64 / -riscv64 report filenames, plus RELEASE-NOTES.md, under release-assets.
+Use the numeric release tag matching the shared version name and exact source SHA:
+
+    STABLE_TAG=6.7.6.900 GITHUB_SHA=ACTUAL_40_HEX_COMMIT python3 tools/prepare-preview-feed.py --stable
+
+Replace the example tag and SHA with the actual candidate values. This only
+writes manifest.json locally after checking all three package/report sets,
+version/tag parity, signer report consistency, native ELF layout and digests.
+It preserves the prior manifest on validation failure. The reports are not
+themselves cryptographic signature verification. The candidate branch now wires this tool into the existing formal publishing
+workflow on explicit publication events. Ordinary master builds still build ARM64.
+All three packages share the existing Android CI version namespace and must match
+the actual published signer. Numeric stable releases must be new; the fixed
+pointer advances only after the complete immutable attachment set is created.
+The wiring has not been executed in a production publishing run. Physical-device
+runtime, distribution permission and final review remain outstanding.
+
+## Publication handoff and interrupted publication
+
+The candidate publisher stages the numeric release as a draft, downloads its
+three APKs and manifest again, verifies their exact SHA-256 values against the
+locally verified handoff, then makes it public. The stable pointer is checked
+again before writing the legacy ARM64 asset and manifest. This ordering is not
+a transaction across GitHub Releases assets. If publication fails, inspect the
+retained complete CI handoff, exact tag and source commit, draft/public state,
+and current pointer before any retry. Do not overwrite a numeric release or
+rebuild under the same version. If the fixed ARM64 file and manifest disagree,
+stop and reconcile to an already verified immutable release; the next build
+must not silently accept the mismatch or downgrade the pointer. The offline
+verifier does not test GitHub draft or upload API behavior.

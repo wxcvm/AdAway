@@ -153,6 +153,86 @@ class PreviewFeedTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 feed.prepare(self.assets, tag, source)
 
+
+    def stable_package(self, abi, code=123456, version='6.7.6.900'):
+        self.package(abi, code, version)
+        slug, _, _ = feed.TARGETS[abi]
+        (self.assets / f'AdAway-preview-{slug}.apk').replace(
+            self.assets / feed.STABLE_NAMES[abi])
+
+    def stable(self, tag='6.7.6.900'):
+        return feed.prepare_stable(self.assets, tag, SOURCE, 'Candidate notes')
+
+    def test_stable_all_abis_and_legacy_arm64_compatibility(self):
+        for abi in feed.TARGETS:
+            self.stable_package(abi)
+        doc = self.stable()
+        self.assertEqual('stable', doc['channel'])
+        self.assertEqual('6.7.6.900', doc['tag'])
+        self.assertEqual(set(feed.TARGETS), set(doc['artifacts']))
+        self.assertEqual(doc['downloadUrl'], doc['artifacts']['arm64-v8a']['downloadUrl'])
+        self.assertEqual(doc['sha256'], doc['artifacts']['arm64-v8a']['sha256'])
+        for abi, item in doc['artifacts'].items():
+            name = feed.STABLE_NAMES[abi]
+            self.assertTrue(item['downloadUrl'].endswith('/6.7.6.900/' + name))
+            self.assertEqual(hashlib.sha256((self.assets / name).read_bytes()).hexdigest(), item['sha256'])
+
+    def test_stable_missing_or_unknown_apk_and_missing_report_rejected(self):
+        self.stable_package('arm64-v8a')
+        with self.assertRaises(ValueError):
+            self.stable()
+        self.stable_package('x86_64')
+        self.stable_package('riscv64')
+        extra = self.assets / 'unexpected.apk'
+        extra.write_bytes(b'extra')
+        with self.assertRaises(ValueError):
+            self.stable()
+        extra.unlink()
+        (self.assets / 'APK-IDENTITY-riscv64.txt').unlink()
+        with self.assertRaises(ValueError):
+            self.stable()
+
+    def test_stable_rejects_mixed_versions_signers_and_pointer_tag(self):
+        for abi in feed.TARGETS:
+            self.stable_package(abi)
+        with self.assertRaises(ValueError):
+            self.stable('android-latest')
+        with self.assertRaises(ValueError):
+            self.stable('6.7.6.901')
+        self.stable_package('riscv64', code=123457)
+        with self.assertRaises(ValueError):
+            self.stable()
+        self.stable_package('riscv64', version='6.7.6-preview.900')
+        with self.assertRaises(ValueError):
+            self.stable()
+        self.stable_package('riscv64')
+        (self.assets / 'APK-SIGNATURE-riscv64.txt').write_text(
+            'Signer #1 certificate SHA-256 digest: ' + 'c' * 64)
+        with self.assertRaises(ValueError):
+            self.stable()
+
+
+    def test_stable_cli_writes_complete_manifest_and_preserves_previous_on_failure(self):
+        import json
+        for abi in feed.TARGETS:
+            self.stable_package(abi)
+        (self.assets / 'RELEASE-NOTES.md').write_text('Stable notes', encoding='utf-8')
+        target = self.assets / 'manifest.json'
+        previous = Path.cwd()
+        os.chdir(self.temp.name)
+        try:
+            with patch.dict(os.environ, STABLE_TAG='6.7.6.900', GITHUB_SHA=SOURCE):
+                feed.main(stable=True)
+                valid = target.read_bytes()
+                self.assertEqual('stable', json.loads(valid)['channel'])
+                (self.assets / feed.STABLE_NAMES['riscv64']).unlink()
+                with self.assertRaises(ValueError):
+                    feed.main(stable=True)
+                self.assertEqual(valid, target.read_bytes())
+                self.assertFalse((self.assets / 'manifest.json.tmp').exists())
+        finally:
+            os.chdir(previous)
+
     def test_failed_preparation_keeps_previous_manifest(self):
         self.package('arm64-v8a')
         self.package('riscv64', code=999)
