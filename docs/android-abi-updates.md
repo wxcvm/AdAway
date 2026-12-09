@@ -88,3 +88,17 @@ the actual published signer. Numeric stable releases must be new; the fixed
 pointer advances only after the complete immutable attachment set is created.
 The wiring has not been executed in a production publishing run. Physical-device
 runtime, distribution permission and final review remain outstanding.
+
+## Publication handoff and interrupted publication
+
+The candidate publisher stages the numeric release as a draft, downloads its
+three APKs and manifest again, verifies their exact SHA-256 values against the
+locally verified handoff, then makes it public. The stable pointer is checked
+again before writing the legacy ARM64 asset and manifest. This ordering is not
+a transaction across GitHub Releases assets. If publication fails, inspect the
+retained complete CI handoff, exact tag and source commit, draft/public state,
+and current pointer before any retry. Do not overwrite a numeric release or
+rebuild under the same version. If the fixed ARM64 file and manifest disagree,
+stop and reconcile to an already verified immutable release; the next build
+must not silently accept the mismatch or downgrade the pointer. The offline
+verifier does not test GitHub draft or upload API behavior.

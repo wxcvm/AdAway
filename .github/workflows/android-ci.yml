@@ -322,9 +322,21 @@ jobs:
           tag_status=$?
           set -e
           test "$tag_status" -eq 2
+          # Stage as a draft, fetch back all four client-facing files, and
+          # verify them before making the numeric release public. A partial
+          # draft is not an update and must be inspected, never overwritten.
           gh release create "$VERSION_NAME" release-assets/* \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --latest=false \
             --title "ADBlock $VERSION_NAME" --notes-file release-assets/RELEASE-NOTES.md
+          downloaded=$(mktemp -d)
+          gh release download "$VERSION_NAME" --repo "$GITHUB_REPOSITORY" \
+            --pattern '*.apk' --pattern manifest.json --dir "$downloaded"
+          python3 tools/verify-stable-handoff.py release-assets "$downloaded"
+          gh release edit "$VERSION_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          # Confirm the pointer is still older after the download verification.
+          rm -f "$current/manifest.json"
+          gh release download android-latest --repo "$GITHUB_REPOSITORY" --pattern manifest.json --dir "$current"
+          python3 tools/check-stable-release-order.py --previous "$current/manifest.json" --version "$VERSION_NAME" --code "$VERSION_CODE"
 
           # Legacy fixed-name ARM64 downloads remain supported; the new
           # manifest points at immutable ABI-specific release attachments.
