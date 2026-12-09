@@ -14,6 +14,8 @@ on:
       - 'tools/select-artifact-cleanup.py'
       - 'tools/test-artifact-cleanup.py'
       - 'tools/prepare-preview-feed.py'
+      - 'tools/check-stable-release-order.py'
+      - 'tools/test_stable_release_order.py'
       - 'tools/test_prepare_preview_feed.py'
       - 'tools/compare_apk_signers.py'
       - 'tools/verify_webserver_apk.py'
@@ -36,6 +38,8 @@ on:
       - 'tools/select-artifact-cleanup.py'
       - 'tools/test-artifact-cleanup.py'
       - 'tools/prepare-preview-feed.py'
+      - 'tools/check-stable-release-order.py'
+      - 'tools/test_stable_release_order.py'
       - 'tools/test_prepare_preview_feed.py'
       - 'tools/compare_apk_signers.py'
       - 'tools/verify_webserver_apk.py'
@@ -67,10 +71,16 @@ jobs:
           data = Path('.github/workflows/android-ci.yml').read_text()
           assert "if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') || startsWith(github.ref, 'refs/tags/v')" in data, 'Unconditional in-app feed update'
           assert "if: startsWith(github.ref, 'refs/tags/v')" in data, 'Missing tag-only release guard'
-          assert data.count('gh release upload android-latest') == 1, 'Unexpected release feed writes'
+          assert data.count('gh release upload android-latest') == 2, 'Expected ARM64 compatibility asset and manifest writes'
+          assert 'gh release upload "$VERSION_NAME"' not in data, 'Never overwrite numeric release assets'
+          assert data.count('python3 tools/check-stable-release-order.py --previous') == 2
+          assert 'name: ADBlock-stable-multiabi\n          path: release-assets/' in data
+          assert 'for abi in x86_64 riscv64; do' in data
+          assert 'python3 tools/prepare-preview-feed.py --stable' in data
+          assert 'sha256sum -c SHA256SUMS.txt' in data
           assert "continue-on-error: "+ "$" + "{{ !startsWith(github.ref, 'refs/tags/v') }}" in data, 'Tagged APK upload must be mandatory'
           assert "name: "+ "$" + "{{ startsWith(github.ref, 'refs/tags/v') && 'ADBlock-release-signed-tagged' || 'ADBlock-release-signed' }}" in data, 'Tagged APK must be isolated from development cleanup'
-          assert 'name: ADBlock-release-signed-tagged\n          path: release-assets' in data, 'Tag release job must consume tagged artifact'
+          assert 'name: ADBlock-stable-multiabi\n          path: release-assets' in data, 'Tag release job must consume complete stable artifact'
           preview = Path('.github/workflows/progress-preview.yml').read_text()
           for required in (
               "branches: ['preview/release-*']",
@@ -121,3 +131,6 @@ jobs:
 
       - name: Test stable and preview ABI manifest preparation
         run: python3 -m unittest discover -s tools -p 'test_prepare_preview_feed.py'
+
+      - name: Test stable pointer monotonic ordering
+        run: python3 -m unittest discover -s tools -p 'test_stable_release_order.py'

@@ -81,6 +81,10 @@ Replace the example tag and SHA with the actual candidate values. This only
 writes manifest.json locally after checking all three package/report sets,
 version/tag parity, signer report consistency, native ELF layout and digests.
 It preserves the prior manifest on validation failure. The reports are not
-themselves cryptographic signature verification. The existing formal publishing
-workflow is still ARM64-only: this tool does not enable or publish the new
-channel, create releases, or prove physical-device runtime.
+themselves cryptographic signature verification. The candidate branch now wires this tool into the existing formal publishing
+workflow on explicit publication events. Ordinary master builds still build ARM64.
+All three packages share the existing Android CI version namespace and must match
+the actual published signer. Numeric stable releases must be new; the fixed
+pointer advances only after the complete immutable attachment set is created.
+The wiring has not been executed in a production publishing run. Physical-device
+runtime, distribution permission and final review remain outstanding.
