@@ -56,7 +56,8 @@ internal fun ContentResponseSettingsCard(
 ) {
     val context = LocalContext.current.applicationContext
     val service = backend ?: remember(context) { AndroidContentResponseBackend(context) }
-    val scope = rememberCoroutineScope()
+    // UI state and cache updates must resume on Main after blocking backend IO.
+    val scope = rememberCoroutineScope { Dispatchers.Main.immediate }
     var saved by remember(service) { mutableStateOf<ContentResponseSettings?>(cache?.settings) }
     var draft by remember(service) { mutableStateOf<ContentResponseSettings?>(cache?.settings) }
     var rules by remember(service) { mutableStateOf(cache?.rules ?: "") }
@@ -72,20 +73,22 @@ internal fun ContentResponseSettingsCard(
     var reload by remember { mutableIntStateOf(0) }
     var showRules by remember { mutableStateOf(false) }
     LaunchedEffect(service, reload) {
-        busy = true
-        try {
-            val loaded = withContext(Dispatchers.IO) { service.load() }
-            saved = loaded
-            draft = loaded
-            cache?.settings = loaded
-            status = R.string.content_status_ready
-        } catch (_: IOException) { status = R.string.content_status_load_failed }
-        try {
-            val loaded = withContext(Dispatchers.IO) { service.loadRules() to service.rulesExist() }
-            rules = loaded.first; rulesExist = loaded.second; rulesReadable = true
-            cache?.rules = loaded.first; cache?.rulesExist = loaded.second
-        } catch (_: IOException) { rulesReadable = false }
-        finally { busy = false }
+        withContext(Dispatchers.Main.immediate) {
+            busy = true
+            try {
+                val loaded = withContext(Dispatchers.IO) { service.load() }
+                saved = loaded
+                draft = loaded
+                cache?.settings = loaded
+                status = R.string.content_status_ready
+            } catch (_: IOException) { status = R.string.content_status_load_failed }
+            try {
+                val loaded = withContext(Dispatchers.IO) { service.loadRules() to service.rulesExist() }
+                rules = loaded.first; rulesExist = loaded.second; rulesReadable = true
+                cache?.rules = loaded.first; cache?.rulesExist = loaded.second
+            } catch (_: IOException) { rulesReadable = false }
+            finally { busy = false }
+        }
     }
     val edited = draft != saved
     val validCount = remember(rules) {
@@ -231,7 +234,7 @@ private fun ContentRulesEditor(initial: String, backend: ContentResponseBackend,
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableIntStateOf(0) }
     var saved by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    val scope = rememberCoroutineScope { Dispatchers.Main.immediate }
     AlertDialog(onDismissRequest = { if (!busy) onDismiss() }, title = { Text(stringResource(R.string.content_rules_edit)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

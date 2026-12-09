@@ -20,7 +20,6 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.adaway.R
 import org.adaway.db.entity.HostListItem
 import org.adaway.db.entity.ListType
@@ -33,13 +32,7 @@ import org.junit.Test
 
 /** Actual production components with fixed data; never launches root or network operations. */
 class RuleWorkflowUiTest {
-    // Keep recomposition queued on the test clock when real backend IO resumes.
-    // The default unconfined dispatcher can resume a pending frame on an IO
-    // worker (API 35 CalledFromWrongThreadException in the integrated UI run).
-    @OptIn(ExperimentalTestApi::class)
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>(
-        effectContext = StandardTestDispatcher()
-    )
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test fun fullHistoryFamilyFilterFindsAnOlderRequestAndItsObservationIdentity() {
         var browser: QueryLogBrowser? = null
@@ -151,18 +144,28 @@ class RuleWorkflowUiTest {
         @Volatile var fail = false
         @Volatile var acknowledged = false
         @Volatile var failRules = false
-        override fun load() = policy
+        private fun assertBackendOffMain() {
+            assertTrue("Blocking content backend must stay off the UI thread",
+                android.os.Looper.myLooper() != android.os.Looper.getMainLooper())
+        }
+        override fun load(): org.adaway.util.ContentResponseSettings {
+            assertBackendOffMain()
+            return policy
+        }
         override fun loadRules(): String {
+            assertBackendOffMain()
             if (failRules) throw java.io.IOException("fixture rule file unreadable")
             return ruleText
         }
         override fun save(settings: org.adaway.util.ContentResponseSettings): Boolean {
+            assertBackendOffMain()
             saves.incrementAndGet()
             if (fail) throw java.io.IOException("fixture storage unavailable")
             policy = settings
             return acknowledged
         }
         override fun saveRules(text: String): String {
+            assertBackendOffMain()
             ruleSaves.incrementAndGet()
             ruleText = org.adaway.util.ContentResponseRules.validate(text)
             return ruleText
