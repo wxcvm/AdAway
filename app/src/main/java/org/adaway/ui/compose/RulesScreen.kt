@@ -269,6 +269,9 @@ fun RulesScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.compose_rules_title)) },
                 actions = {
+                    IconButton(onClick = { showDecisionDialog = true }) {
+                        Icon(Icons.Outlined.Info, contentDescription = stringResource(R.string.compose_rule_inspect_title))
+                    }
                     IconButton(onClick = {
                         systemHosts = null
                         showHostsDialog = true
