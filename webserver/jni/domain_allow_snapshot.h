@@ -117,6 +117,16 @@ struct da_repository {
 };
 #define DA_REPOSITORY_INITIALIZER { DR_STORE_INITIALIZER, DR_STORE_INITIALIZER, "", "", {0}, false, false, 0, 0 }
 struct da_result { bool allowed, update_valid, refresh_attempted; uint64_t generation; };
+/* Inspect the published snapshot only; never load a file or change rule state. */
+static inline struct da_result da_observe(struct da_repository *repository, const char *host) {
+    struct da_result result = {false, false, false, 0};
+    dr_lock(&repository->writer);
+    result.generation = repository->generation;
+    result.update_valid = repository->checked_stamp_valid && repository->last_update_valid;
+    if (result.generation) result.allowed = dr_query(&repository->rules, host, 1, 1, 0, 0).decision.reason == CORE_ALLOW_EXCEPTION;
+    dr_unlock(&repository->writer);
+    return result;
+}
 static inline struct da_result da_lookup(struct da_repository *repository, const char *host, const char *directory) {
     struct da_result result = {false, false, false, 0};
     if (!host || !directory || !*directory) return result;
