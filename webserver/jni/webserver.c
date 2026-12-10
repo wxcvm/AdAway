@@ -296,7 +296,7 @@ struct webstats {
     uint64_t total_requests;     /* observed non-diagnostic HTTP requests */
     uint64_t total_connections;  /* connections carrying such a request  */
     uint64_t tls_handshakes;     /* TLS handshakes completed        */
-    uint64_t tls_failures;       /* TLS handshake failures          */
+    uint64_t tls_failures;       /* errors during TLS handshake     */
     uint64_t blocked_images;     /* placeholder image served        */
     uint64_t blocked_scripts;    /* empty JS                        */
     uint64_t blocked_styles;     /* empty CSS                       */
@@ -3648,7 +3648,7 @@ static void fn(struct mg_connection *c, int ev, void *ev_data) {
         if (ha) ha->tls_ok++;
         return;
     }
-    if (ev == MG_EV_ERROR && c->is_tls) {
+    if (listener_tls_handshake_error(c, ev)) {
         s_stats.tls_failures++;
         uid_t fu = conn_load_uid(c);
         struct appstat *fa = app_find_or_add(fu);
