@@ -701,4 +701,15 @@
     <string name="compose_overview_web_summary">本地 Web 拦截</string>
     <string name="compose_overview_shortcuts">快捷入口</string>
     <string name="compose_nav_logs">日志</string>
+    <string name="compose_rule_inspect_title">域名规则诊断</string>
+    <string name="compose_rule_inspect_host">域名</string>
+    <string name="compose_rule_inspect_run">检查</string>
+    <string name="compose_rule_inspect_limit">仅检查本地 Java 规则策略，不检测系统 DNS、实际 Hosts、Native 规则或外部 VPN 缓存。</string>
+    <string name="compose_rule_inspect_error">域名无效或本地规则不可用。</string>
+    <string name="compose_rule_inspect_generation">已发布 Java 规则代次：%1$d</string>
+    <string name="compose_rule_inspect_preview">数据库预览（未发布）</string>
+    <string name="compose_rule_inspect_no_match">此快照未匹配规则。</string>
+    <string name="compose_rule_inspect_match">命中规则：%1$s（%2$s）</string>
+    <string name="compose_rule_inspect_source">来源 #%1$d：%2$s</string>
+    <string name="compose_rule_inspect_order">规则顺序：%1$d</string>
 </resources>
