@@ -112,17 +112,17 @@ struct da_repository {
     char path[4096];          /* path of the currently published rules */
     char checked_path[4096];  /* path of the last successfully fingerprinted attempt */
     struct da_file_stamp checked_stamp;
-    bool checked_stamp_valid, last_update_valid;
+    bool checked_stamp_valid, last_update_valid, last_attempt_valid;
     uint64_t generation, reloads;
 };
-#define DA_REPOSITORY_INITIALIZER { DR_STORE_INITIALIZER, DR_STORE_INITIALIZER, "", "", {0}, false, false, 0, 0 }
+#define DA_REPOSITORY_INITIALIZER { DR_STORE_INITIALIZER, DR_STORE_INITIALIZER, "", "", {0}, false, false, false, 0, 0 }
 struct da_result { bool allowed, update_valid, refresh_attempted; uint64_t generation; };
 /* Inspect the published snapshot only; never load a file or change rule state. */
 static inline struct da_result da_observe(struct da_repository *repository, const char *host) {
     struct da_result result = {false, false, false, 0};
     dr_lock(&repository->writer);
     result.generation = repository->generation;
-    result.update_valid = repository->checked_stamp_valid && repository->last_update_valid;
+    result.update_valid = repository->last_attempt_valid;
     if (result.generation) result.allowed = dr_query(&repository->rules, host, 1, 1, 0, 0).decision.reason == CORE_ALLOW_EXCEPTION;
     dr_unlock(&repository->writer);
     return result;
@@ -176,6 +176,7 @@ static inline struct da_result da_lookup(struct da_repository *repository, const
         free(builder.next.entries);
     }
 query:
+    repository->last_attempt_valid = result.update_valid;
     result.allowed = strcmp(repository->path, path) == 0 &&
         dr_query(&repository->rules, host, 1, 1, 0, 0).decision.reason == CORE_ALLOW_EXCEPTION;
     result.generation = repository->generation;
