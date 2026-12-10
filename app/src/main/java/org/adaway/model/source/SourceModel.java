@@ -424,6 +424,21 @@ public class SourceModel {
         editRules(() -> {});
     }
 
+    /** Write explicit user exemptions inside editRules' transaction. */
+    public static void writeUserExemptions(HostListItemDao dao, List<String> hosts) {
+        for (String host : hosts) {
+            if (host == null || !host.equals(DomainSourceParser.canonicalDomain(host)))
+                throw new IllegalArgumentException("Invalid exemption hostname");
+            HostListItem item = new HostListItem();
+            item.setHost(host);
+            item.setType(org.adaway.db.entity.ListType.ALLOWED);
+            item.setSourceId(1);
+            item.setEnabled(true);
+            dao.deleteUserFromHost(host);
+            dao.insert(item);
+        }
+    }
+
     /** Commit a local edit and its derived index together, then publish after commit. */
     public void editRules(Runnable edit) {
         synchronized (this.updateLock) {
