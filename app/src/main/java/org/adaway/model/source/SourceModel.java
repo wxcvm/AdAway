@@ -127,6 +127,10 @@ public class SourceModel {
         if (this.ruleSnapshots.read().generation == 0) syncHostEntries();
         return this.ruleSnapshots.read();
     }
+    /** Read-only observation: unlike getRuleSnapshot(), this never initializes or writes rules. */
+    public RuleSnapshotRepository.Snapshot readPublishedRuleSnapshot() {
+        return this.ruleSnapshots.read();
+    }
     /**
      * The database, used to wrap each source's parse-and-insert pass in a
      * single transaction - see {@link SourceLoader#parse}.
