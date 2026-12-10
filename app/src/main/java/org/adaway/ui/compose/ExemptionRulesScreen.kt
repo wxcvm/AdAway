@@ -202,14 +202,19 @@ fun ExemptionRulesScreen(viewModel: StatsViewModel, onBack: () -> Unit) {
                                     parsed = accepted to rejected
                                 } else {
                                     viewModel.addExemptionRules(accepted) { added ->
-                                        parsed = emptyList<String>() to rejected
-                                        input = ""
-                                        reload()
-                                        Toast.makeText(
-                                            context,
-                                            context.getString(R.string.compose_exempt_added, added),
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
+                                        val status = viewModel.syncStatus.value
+                                        if (added > 0) {
+                                            parsed = emptyList<String>() to rejected
+                                            input = ""
+                                            reload()
+                                        }
+                                        val message = when {
+                                            added == 0 -> context.getString(R.string.compose_rules_save_failed)
+                                            status == HostsSyncStatus.APPLY_FAILED -> context.getString(R.string.compose_sync_apply_failed)
+                                            status == HostsSyncStatus.SERVER_REFRESH_FAILED -> context.getString(R.string.compose_sync_server_failed)
+                                            else -> context.getString(R.string.compose_exempt_added, added)
+                                        }
+                                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                                     }
                                 }
                             },
