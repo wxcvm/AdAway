@@ -1,6 +1,7 @@
 package org.adaway.model.root;
 
 import static android.content.Context.MODE_PRIVATE;
+import static com.topjohnwu.superuser.ShellUtils.escapedString;
 import static org.adaway.db.entity.ListType.REDIRECTED;
 import static org.adaway.model.adblocking.AdBlockMethod.ROOT;
 import static org.adaway.model.error.HostError.COPY_FAIL;
@@ -262,9 +263,12 @@ public class RootModel extends AdBlockModel {
             String localhost = LOCALHOST_IPV4 + " " + LOCALHOST_HOSTNAME + LINE_SEPARATOR +
                     LOCALHOST_IPV6 + " " + LOCALHOST_HOSTNAME_IPV6 + LINE_SEPARATOR;
             fos.write(localhost.getBytes());
-            // Copy generated hosts file to target location
+        } catch (IOException exception) {
+            throw new IOException("Unable to create default hosts file.", exception);
+        }
+        // Close the source before copying and validating it, and retain it on failure.
+        try {
             copyHostsFile(DEFAULT_HOSTS_FILENAME);
-            // Delete generated hosts file after applying it
             this.context.deleteFile(DEFAULT_HOSTS_FILENAME);
         } catch (Exception exception) {
             throw new IOException("Unable to revert hosts file.", exception);
@@ -299,14 +303,19 @@ public class RootModel extends AdBlockModel {
                     throw new CommandException("Failed to remount hosts file partition as read-write.");
                 }
             }
-            // Copy hosts file then set owner and permissions
+            // Stop at the first failed operation. Compare actual bytes before
+            // reporting success; a later chmod must not mask a failed copy.
+            String quotedSource = escapedString(privateFile);
+            String quotedTarget = escapedString(target);
             Shell.Result result = Shell.cmd(
-                    "dd if=" + privateFile + " of=" + target,
-                    COMMAND_CHOWN + " " + target,
-                    COMMAND_CHMOD_644 + " " + target
+                    "dd if=" + quotedSource + " of=" + quotedTarget
+                            + " && " + COMMAND_CHOWN + " " + quotedTarget
+                            + " && " + COMMAND_CHMOD_644 + " " + quotedTarget
+                            + " && cmp -s " + quotedSource + " " + quotedTarget
             ).exec();
             if (!result.isSuccess()) {
-                throw new CommandException("Failed to copy hosts file: " + mergeAllLines(result.getErr()));
+                throw new CommandException("Failed to install or verify hosts file (exit "
+                        + result.getCode() + "): " + mergeAllLines(result.getErr()));
             }
         } finally {
             if (!writable) {
