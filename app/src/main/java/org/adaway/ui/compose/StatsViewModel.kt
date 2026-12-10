@@ -318,8 +318,7 @@ class StatsViewModel @JvmOverloads constructor(
     }
 
     /**
-     * 只放行一个域：写规则库（ALLOWED，单一事实来源），随后导出豁免名单。
-     * 原生服务器按 domain_allowlist.txt 的文件指纹重载，所以无需重启。
+     * 只放行一个域：使用与普通用户规则相同的事务、快照发布和应用流程。
      */
     fun allowHost(host: String, onDone: () -> Unit = {}) {
         addExemptionRules(listOf(host)) { onDone() }
@@ -332,31 +331,11 @@ class StatsViewModel @JvmOverloads constructor(
      * @param onDone 实际写入的条数。
      */
     fun addExemptionRules(hosts: List<String>, onDone: (Int) -> Unit) {
-        viewModelScope.launch {
-            val added = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                var count = 0
-                for (host in hosts) {
-                    try {
-                        val item = org.adaway.db.entity.HostListItem()
-                        item.host = host
-                        item.type = org.adaway.db.entity.ListType.ALLOWED
-                        item.sourceId = 1
-                        hostsListItemDao.insert(item)
-                        hostEntryDao.allowHost(host)
-                        count++
-                    } catch (e: Exception) {
-                        Timber.w(e, "Failed to add exemption %s", host)
-                    }
-                }
-                if (count > 0) {
-                    val app = getApplication<Application>()
-                    org.adaway.util.WebServerUtils.exportBlockList(app)
-                    exportExemptions(app)
-                }
-                count
-            }
-            onDone(added)
-        }
+        val normalized = hosts.mapNotNull(org.adaway.model.rules.ExemptionRules::normalize).distinct()
+        if (normalized.isEmpty()) { onDone(0); return }
+        editLocalRules({
+            org.adaway.model.source.SourceModel.writeUserExemptions(hostsListItemDao, normalized)
+        }) { committed -> onDone(if (committed) normalized.size else 0) }
     }
 
     /**
