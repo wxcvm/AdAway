@@ -2944,22 +2944,25 @@ static bool block_set_contains(const char *host, size_t length) {
     char domain[254]; memcpy(domain, host, length); domain[length] = 0;
     return bs_query(&s_native_block_rules, domain).decision.action == CORE_NXDOMAIN;
 }
-static void block_set_load(const char *resource_dir) {
+static bool block_set_load(const char *resource_dir, bool startup) {
     char path[PATH_MAX];
     int length = snprintf(path, sizeof(path), "%s/blocklist.txt", resource_dir);
     if (length < 0 || (size_t)length >= sizeof(path)) {
-        LOG_WARN("proxy: blocked-host path is invalid; retaining previous rules"); return;
+        LOG_WARN("proxy: blocked-host path is invalid; retaining previous rules"); return false;
     }
 #ifndef _WIN32
     /* Initial startup alone may read the legacy system hosts fallback; an update failure never replaces valid state. */
-    if (bs_query(&s_native_block_rules, "localhost").generation == 0 && access(path, F_OK) != 0 && errno == ENOENT)
+    if (startup && bs_query(&s_native_block_rules, "localhost").generation == 0 && access(path, F_OK) != 0 && errno == ENOENT)
         snprintf(path, sizeof(path), "/system/etc/hosts");
+#else
+    (void)startup;
 #endif
     if (!bs_reload(&s_native_block_rules, path)) {
-        LOG_WARN("proxy: blocked-host update rejected; retaining previous rules"); return;
+        LOG_WARN("proxy: blocked-host update rejected; retaining previous rules"); return false;
     }
     struct bs_result state = bs_query(&s_native_block_rules, "localhost");
     LOG_INFO("proxy: %zu domain rules published at generation %llu", state.count, (unsigned long long)state.generation);
+    return true;
 }
 
 static bool host_is_local(const char *h) {
@@ -4213,9 +4216,19 @@ static void fn(struct mg_connection *c, int ev, void *ev_data) {
                 mg_http_reply(c, 503, "Content-Type: text/plain\r\n", "Block config reload failed");
                 return;
             }
-            /* Rules changed: refresh the transparent-proxy block set too. */
+            /* Validate and publish the exemption snapshot now, not on the next request.
+               localhost is only a local lookup key; no DNS or network I/O occurs. */
+            struct da_result exemptions = da_lookup(&s_domain_allow_repository, "localhost", s->resource_dir);
+            if (!exemptions.update_valid) {
+                mg_http_reply(c, 503, "Content-Type: text/plain\r\n", "Domain exemption reload failed");
+                return;
+            }
+            /* A config ACK must not hide rejection of the active block set. */
             if (s->proxy_filter) {
-                block_set_load(s->resource_dir);
+                if (!block_set_load(s->resource_dir, false)) {
+                    mg_http_reply(c, 503, "Content-Type: text/plain\r\n", "Blocked-host reload failed");
+                    return;
+                }
                 load_cosmetic_css(s->resource_dir);
                 load_cosmetic_rules(s->resource_dir);
             }
@@ -4463,7 +4476,7 @@ int main(int argc, char *argv[]) {
        blocked-host set from the system hosts file (Android). */
     s_mgr = &mgr;
     if (s.proxy_filter) {
-        block_set_load(s.resource_dir);
+        block_set_load(s.resource_dir, true);
         load_cosmetic_css(s.resource_dir);
         load_cosmetic_rules(s.resource_dir);
     }
