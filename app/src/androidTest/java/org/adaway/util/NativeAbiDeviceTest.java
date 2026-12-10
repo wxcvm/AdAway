@@ -287,6 +287,19 @@ public class NativeAbiDeviceTest {
             File exemptions = new File(resources, "domain_allowlist.txt");
             Files.write(exemptions.toPath(), "allowed.test\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
             assertTrue(WebServerControl.reloadConfig(restored.generation, stats));
+            org.json.JSONObject observed = readJson(client, stats, "/internal-rule-state?host=allowed.test");
+            assertEquals("allowed.test", observed.getString("host"));
+            assertTrue(observed.getLong("allow_generation") > 0);
+            assertTrue(observed.getBoolean("allow_match"));
+            try (Response response = client.newCall(new Request.Builder()
+                    .url("http://127.0.0.1:" + http + "/internal-rule-state?host=allowed.test").build()).execute()) {
+                assertEquals(403, response.code());
+            }
+            try (Response response = client.newCall(new Request.Builder()
+                    .url("http://127.0.0.1:" + stats + "/internal-rule-state?host=allowed.test")
+                    .header("Origin", "https://example.test").build()).execute()) {
+                assertEquals(403, response.code());
+            }
             Files.write(exemptions.toPath(), "bad..test\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
             assertFalse("Rejected domain exemptions must not ACK config reload", WebServerControl.reloadConfig(restored.generation, stats));
             Files.write(exemptions.toPath(), "allowed.test\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
