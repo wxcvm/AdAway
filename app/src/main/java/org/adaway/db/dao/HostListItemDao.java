@@ -66,6 +66,11 @@ public interface HostListItemDao {
     @Query("SELECT * FROM hosts_lists WHERE type = :type ORDER BY host ASC LIMIT :limit")
     List<HostListItem> getListByType(int type, int limit);
 
+    // Export must not count disabled rows or disabled sources toward the native limit.
+    @Query("SELECT DISTINCT h.host FROM hosts_lists h JOIN hosts_sources s ON h.source_id = s.id " +
+            "WHERE h.type = 1 AND h.enabled = 1 AND s.enabled = 1 ORDER BY h.host LIMIT :limit")
+    List<String> getEnabledExemptionHosts(int limit);
+
     /*
      * Rule search (the rules screen had no way to find a host in a list of
      * thousands). LIKE with a caller-supplied %pattern%; GROUP BY host keeps
