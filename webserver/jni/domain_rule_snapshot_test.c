@@ -134,6 +134,8 @@ static void production_adapter(const char *directory) {
     char path[4096]; CHECK(snprintf(path, sizeof(path), "%s/domain_allowlist.txt", directory) > 0);
     struct da_repository repository = DA_REPOSITORY_INITIALIZER;
     write_file(path, "@@||ads.test^\nhttps://legacy.test/path\n*.wild.test\n");
+    struct da_result observed = da_observe(&repository, "sub.ads.test");
+    CHECK(!observed.allowed && observed.generation == 0 && repository.reloads == 0);
     struct da_result result = da_lookup(&repository, "sub.ads.test", directory);
     CHECK(result.allowed && result.update_valid && result.refresh_attempted && result.generation == 1);
     CHECK(repository.reloads == 1);
@@ -143,6 +145,8 @@ static void production_adapter(const char *directory) {
     CHECK(result.generation == 1 && !result.refresh_attempted && repository.reloads == 1);
 
     write_file(path, "@@||new.test^\nbad..test\n");
+    observed = da_observe(&repository, "ads.test");
+    CHECK(observed.allowed && observed.generation == 1 && repository.reloads == 1);
     result = da_lookup(&repository, "ads.test", directory);
     CHECK(result.allowed && !result.update_valid && result.refresh_attempted && result.generation == 1);
     CHECK(repository.reloads == 2);
