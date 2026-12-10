@@ -98,6 +98,25 @@ public class SourceLoaderRoomTest {
         }
     }
 
+    @Test public void readOnlyInspectionDoesNotInitializeOrReplacePublishedRules() throws Exception {
+        load("0.0.0.0 ads.test\n");
+        SourceModel model = new SourceModel(ApplicationProvider.getApplicationContext(), database);
+        assertEquals(0L, model.readPublishedRuleSnapshot().generation);
+        assertNull(database.hostEntryDao().getEntry("ads.test"));
+        org.adaway.model.traffic.RuleSnapshotRepository.Snapshot preview =
+                PersistedRuleSnapshots.prepare(database.hostsListItemDao(), 1);
+        assertNotNull(preview);
+        assertEquals(2L, preview.resolve("ads.test", 1, 1).rule.sourceId);
+        assertEquals(0L, model.readPublishedRuleSnapshot().generation);
+        assertNull(database.hostEntryDao().getEntry("ads.test"));
+        model.syncHostEntries();
+        org.adaway.model.traffic.RuleSnapshotRepository.Snapshot published = model.readPublishedRuleSnapshot();
+        assertTrue(published.generation > 0);
+        assertEquals(org.adaway.model.traffic.TrafficCoreContract.Action.NXDOMAIN,
+                published.resolve("ads.test", 28, 1).decision.action);
+        assertSame(published, model.readPublishedRuleSnapshot());
+    }
+
     @Test public void atomicRuleEditingWorksOnTheSupportedAndroidRuntime() throws Exception {
         Context context = ApplicationProvider.getApplicationContext();
         java.io.File file = java.io.File.createTempFile("adaway-rule-test-", ".txt", context.getCacheDir());
