@@ -145,19 +145,23 @@ static inline struct da_result da_lookup(struct da_repository *repository, const
         result.update_valid = valid;
         result.refresh_attempted = true;
         repository->reloads++;
+        if (valid && (strcmp(repository->path, path) != 0 || !repository->generation ||
+                      !dr_same_rules(&repository->rules, &builder))) {
+            if (repository->generation < INT64_MAX &&
+                dr_publish(&repository->rules, &builder, repository->generation + 1)) {
+                repository->generation++;
+                memcpy(repository->path, path, (size_t)length + 1);
+            } else {
+                valid = false;
+                cacheable = false; /* do not cache publication failure as success */
+            }
+        }
+        result.update_valid = valid;
         if (cacheable) {
             memcpy(repository->checked_path, path, (size_t)length + 1);
             repository->checked_stamp = stamp;
             repository->checked_stamp_valid = true;
             repository->last_update_valid = valid;
-        }
-        if (valid && repository->generation < INT64_MAX &&
-            (strcmp(repository->path, path) != 0 || !repository->generation ||
-             !dr_same_rules(&repository->rules, &builder))) {
-            if (dr_publish(&repository->rules, &builder, repository->generation + 1)) {
-                repository->generation++;
-                memcpy(repository->path, path, (size_t)length + 1);
-            }
         }
         free(builder.next.entries);
     }
