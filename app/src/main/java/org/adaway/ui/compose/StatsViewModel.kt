@@ -198,6 +198,28 @@ class StatsViewModel @JvmOverloads constructor(
         }
     }
 
+    /** Inspect a single immutable Java rule snapshot without changing protection or networking. */
+    internal suspend fun inspectRuleDecision(raw: String): RuleDecisionInspection =
+        withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val host = org.adaway.model.source.DomainSourceParser.canonicalDomain(raw.trim())
+                ?: throw IllegalArgumentException("Invalid domain")
+            val app = getApplication<org.adaway.AdAwayApplication>()
+            val published = app.getSourceModel().readPublishedRuleSnapshot()
+            val isPublished = published.generation > 0
+            val snapshot = if (isPublished) published else
+                database.runInTransaction(java.util.concurrent.Callable {
+                    org.adaway.model.source.PersistedRuleSnapshots.prepare(hostsListItemDao, 1)
+                        ?: throw IllegalStateException("Invalid stored rules")
+                })
+            val a = snapshot.resolve(host, 1, 1)
+            val aaaa = snapshot.resolve(host, 28, 1)
+            val sourceId = a.rule?.sourceId
+            val sourceLabel = sourceId?.let { id ->
+                database.hostsSourceDao().getById(id.toInt()).orElse(null)?.label
+            }
+            RuleDecisionInspection(host, if (isPublished) snapshot.generation else null, a, aaaa, sourceLabel)
+        }
+
     /** Local edits rebuild the active snapshot without requiring a source download. */
     fun setSourceEnabled(id: Int, enabled: Boolean, onDone: (Boolean) -> Unit) = editLocalRules({
         val dao = database.hostsSourceDao()
