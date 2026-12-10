@@ -62,6 +62,27 @@ public class SourceLoaderRoomTest {
         assertEquals(org.adaway.model.traffic.TrafficCoreContract.Action.PASS,
                 model.getRuleSnapshot().decide("child.ads.test", 1, 1).action);
     }
+    @Test public void userExemptionReplacesOldRuleAndSurvivesSnapshotRebuild() throws Exception {
+        load("0.0.0.0 ads.test\n");
+        SourceModel model = new SourceModel(ApplicationProvider.getApplicationContext(), database);
+        HostListItem old = new HostListItem(); old.setHost("ads.test"); old.setSourceId(1);
+        old.setType(ListType.BLOCKED); old.setEnabled(true);
+        model.editRules(() -> database.hostsListItemDao().insert(old));
+        assertNotNull(database.hostEntryDao().getEntry("ads.test"));
+        model.editRules(() -> SourceModel.writeUserExemptions(database.hostsListItemDao(),
+                java.util.Arrays.asList("ads.test", "ads.test")));
+        assertNull(database.hostEntryDao().getEntry("ads.test"));
+        assertEquals(org.adaway.model.traffic.TrafficCoreContract.Action.PASS,
+                model.getRuleSnapshot().decide("ads.test", 1, 1).action);
+        assertEquals(1L, database.hostsListItemDao().getAll().stream()
+                .filter(r -> r.getSourceId() == 1 && r.getHost().equals("ads.test")
+                        && r.isEnabled() && r.getType() == ListType.ALLOWED).count());
+        model.syncHostEntries();
+        assertNull(database.hostEntryDao().getEntry("ads.test"));
+        assertEquals(org.adaway.model.traffic.TrafficCoreContract.Action.PASS,
+                model.getRuleSnapshot().decide("ads.test", 28, 1).action);
+    }
+
     @Test public void atomicRuleEditingWorksOnTheSupportedAndroidRuntime() throws Exception {
         Context context = ApplicationProvider.getApplicationContext();
         java.io.File file = java.io.File.createTempFile("adaway-rule-test-", ".txt", context.getCacheDir());
