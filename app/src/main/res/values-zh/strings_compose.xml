@@ -716,4 +716,8 @@
     <string name="compose_rule_inspect_hosts_none">当前文件无精确匹配项</string>
     <string name="compose_rule_inspect_unavailable">不可用或检查失败</string>
     <string name="compose_rule_inspect_resolve">使用当前应用的 Android 解析器查询</string>
+    <string name="compose_rule_inspect_native">Native 已发布规则快照</string>
+    <string name="compose_rule_inspect_native_block">拦截快照 #%1$d：匹配 %2$s</string>
+    <string name="compose_rule_inspect_native_allow">豁免快照 #%1$d：匹配 %2$s</string>
+    <string name="compose_rule_inspect_native_stale">上一次记录的豁免更新未获确认。</string>
 </resources>
