@@ -605,6 +605,9 @@ fun RulesScreen(
     }
 
     // ── 查看系统 hosts（/system/etc/hosts，含 Magisk 系统级覆盖）──
+    if (showDecisionDialog) {
+        RuleDecisionDialog(viewModel, initialHost = searchQuery, onDismiss = { showDecisionDialog = false })
+    }
     if (showHostsDialog) {
         AlertDialog(
             onDismissRequest = { showHostsDialog = false },
