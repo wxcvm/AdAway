@@ -704,7 +704,7 @@
     <string name="compose_rule_inspect_title">Inspect domain decision</string>
     <string name="compose_rule_inspect_host">Domain name</string>
     <string name="compose_rule_inspect_run">Inspect</string>
-    <string name="compose_rule_inspect_limit">Local Java policy and app-visible Hosts are read-only observations. The optional resolver query uses this app's network and may contact its configured DNS provider. It cannot identify external VPN cache ownership.</string>
+    <string name="compose_rule_inspect_limit">Local Java policy and app-visible Hosts are read-only observations. The optional resolver query uses the current app network and may contact its configured DNS provider. It cannot identify external VPN cache ownership.</string>
     <string name="compose_rule_inspect_error">Invalid domain or local rules unavailable.</string>
     <string name="compose_rule_inspect_generation">Published Java generation: %1$d</string>
     <string name="compose_rule_inspect_preview">Database preview (not published)</string>
