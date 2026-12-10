@@ -869,7 +869,7 @@ public class WebServerUtils {
      * of blocked (and unblocked ones kept blocked).
      */
     public static boolean reloadConfig() {
-        return WebServerControl.sendControlCommand("reload_config") != null;
+        return WebServerControl.reloadConfigAcknowledged();
     }
     /** @see WebServerControl#reloadImages() */
     public static boolean reloadImages() { return WebServerControl.reloadImages(); }
