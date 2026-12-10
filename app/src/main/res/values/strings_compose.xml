@@ -716,4 +716,8 @@
     <string name="compose_rule_inspect_hosts_none">No exact entry in the observed file</string>
     <string name="compose_rule_inspect_unavailable">Unavailable or failed</string>
     <string name="compose_rule_inspect_resolve">Resolve using this app\'s Android resolver</string>
+    <string name="compose_rule_inspect_native">Native published rule snapshots</string>
+    <string name="compose_rule_inspect_native_block">Block snapshot #%1$d: match %2$s</string>
+    <string name="compose_rule_inspect_native_allow">Exemption snapshot #%1$d: match %2$s</string>
+    <string name="compose_rule_inspect_native_stale">Last recorded exemption update was not confirmed.</string>
 </resources>
