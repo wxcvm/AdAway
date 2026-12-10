@@ -144,6 +144,17 @@ static void production_adapter(const char *directory) {
     result = da_lookup(&repository, "notads.test", directory);
     CHECK(result.generation == 1 && !result.refresh_attempted && repository.reloads == 1);
 
+    /* A non-cacheable I/O failure must be visible without losing the previous snapshot. */
+#ifndef _WIN32
+    result = da_lookup(&repository, "ads.test", path);
+    CHECK(!result.update_valid && result.generation == 1);
+    observed = da_observe(&repository, "ads.test");
+    CHECK(observed.allowed && !observed.update_valid && observed.generation == 1);
+    CHECK(repository.reloads == 1);
+    result = da_lookup(&repository, "ads.test", directory);
+    CHECK(result.allowed && result.update_valid && !result.refresh_attempted);
+#endif
+
     write_file(path, "@@||new.test^\nbad..test\n");
     observed = da_observe(&repository, "ads.test");
     CHECK(observed.allowed && observed.generation == 1 && repository.reloads == 1);
