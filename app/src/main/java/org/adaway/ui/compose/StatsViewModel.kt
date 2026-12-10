@@ -285,18 +285,15 @@ class StatsViewModel @JvmOverloads constructor(
     /**
      * 把规则库里的 ALLOWED 条目导出成原生读取的 `domain_allowlist.txt`。
      *
-     * <p>放在 ViewModel 而不是 WebServerUtils：后者是纯 JVM 工具类，一旦在那里引用
-     * Room 的 DAO，JVM 单元测试环境里没有生成的实现，抛出的往往是 `Error` 而不是
-     * `Exception`（普通 catch 兜不住），会把与导出无关的测试一起带崩。这里在协程的
-     * IO 上下文里调用，并显式兜住 `Throwable`：导出失败只是豁免名单不刷新，不该影响
-     * 规则本身的写入。</p>
+     * 由 IO 调用方处理失败；不能将数据库保存成功误报为文件发布成功。
+     * AtomicRuleFile 在发布失败时保留旧文件。
      */
-    private suspend fun exportExemptions(app: Application) {
-        try {
-            val allowed = hostsListItemDao.getListByType(
-                org.adaway.db.entity.ListType.ALLOWED.value,
-                10000,
-            )
+    private fun exportExemptions(app: Application) {
+            // Match DR_MAX_ENTRIES in domain_rule_snapshot.h; request one extra
+            // so an oversized export fails explicitly instead of truncating.
+            val limit = 100_000
+            val allowed = hostsListItemDao.getEnabledExemptionHosts(limit + 1)
+            check(allowed.size <= limit) { "Domain exemption export exceeds native limit" }
             val file = java.io.File(
                 org.adaway.util.WebServerUtils.getResourcePath(app).toFile(),
                 "domain_allowlist.txt",
@@ -304,18 +301,13 @@ class StatsViewModel @JvmOverloads constructor(
             file.parentFile?.mkdirs()
             org.adaway.model.source.AtomicRuleFile.write(file) { writer ->
                 writer.write("# 由 ADBlock 生成：按域名解除过滤（原生服务器按文件变化重载）\n")
-                for (item in allowed) {
-                    val host = org.adaway.model.rules.ExemptionRules.normalize(item.host.orEmpty()) ?: continue
-                    if (item.isEnabled && host.isNotEmpty() && !host.startsWith("#")) {
-                        writer.write(host)
-                        writer.write("\n")
-                    }
+                for (raw in allowed) {
+                    val host = org.adaway.model.rules.ExemptionRules.normalize(raw) ?: continue
+                    writer.write(host)
+                    writer.write("\n")
                 }
             }
-            Timber.i("Exported %d exemption(s) to %s", allowed.size, file.absolutePath)
-        } catch (throwable: Throwable) {
-            Timber.w(throwable, "Failed to export the domain allow list")
-        }
+            Timber.i("Exported domain exemptions to %s", file.absolutePath)
     }
 
     /**
@@ -469,6 +461,7 @@ class StatsViewModel @JvmOverloads constructor(
                     adBlockModel.apply()
                     failure = HostsSyncStatus.SERVER_REFRESH_FAILED
                     check(WebServerUtils.exportBlockList(application) >= 0)
+                    exportExemptions(application)
                     // A stopped optional server does not make a Hosts sync fail.
                     if (WebServerUtils.isWebServerReachable(application)) {
                         check(WebServerUtils.reloadConfig())
