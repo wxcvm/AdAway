@@ -217,7 +217,20 @@ class StatsViewModel @JvmOverloads constructor(
             val sourceLabel = sourceId?.let { id ->
                 database.hostsSourceDao().getById(id.toInt()).orElse(null)?.label
             }
-            RuleDecisionInspection(host, if (isPublished) snapshot.generation else null, a, aaaa, sourceLabel)
+            val hosts = try {
+                java.io.File("/system/etc/hosts").bufferedReader().use {
+                    org.adaway.model.source.HostsObservation.inspect(it, host)
+                }
+            } catch (e: java.io.IOException) { null }
+              catch (e: SecurityException) { null }
+            RuleDecisionInspection(host, if (isPublished) snapshot.generation else null, a, aaaa, sourceLabel, hosts)
+        }
+
+    /** Explicit user-triggered lookup through this app's normal Android resolver. */
+    internal suspend fun inspectSystemResolution(host: String): List<String> =
+        withContext(kotlinx.coroutines.Dispatchers.IO) {
+            require(host == org.adaway.model.source.DomainSourceParser.canonicalDomain(host))
+            java.net.InetAddress.getAllByName(host).mapNotNull { it.hostAddress }.distinct()
         }
 
     /** Local edits rebuild the active snapshot without requiring a source download. */
