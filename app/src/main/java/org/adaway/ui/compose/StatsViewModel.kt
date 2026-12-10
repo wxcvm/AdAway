@@ -226,6 +226,11 @@ class StatsViewModel @JvmOverloads constructor(
             RuleDecisionInspection(host, if (isPublished) snapshot.generation else null, a, aaaa, sourceLabel, hosts)
         }
 
+    internal suspend fun inspectNativeRules(host: String): org.json.JSONObject? =
+        withContext(kotlinx.coroutines.Dispatchers.IO) {
+            org.adaway.util.WebServerStats.inspectNativeRules(host)
+        }
+
     /** Explicit user-triggered lookup through this app's normal Android resolver. */
     internal suspend fun inspectSystemResolution(host: String): List<String> =
         withContext(kotlinx.coroutines.Dispatchers.IO) {
