@@ -114,8 +114,10 @@ internal fun RuleDecisionDialog(viewModel: StatsViewModel, initialHost: String, 
                     try {
                         val hit = viewModel.inspectRuleDecision(query)
                         result = hit
-                        nativeState = viewModel.inspectNativeRules(hit.host)
-                        nativeChecked = true
+                        try { nativeState = viewModel.inspectNativeRules(hit.host) }
+                        catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { nativeState = null }
+                        finally { nativeChecked = true }
                     }
                     catch (e: CancellationException) { throw e }
                     catch (e: Exception) { error = true }
