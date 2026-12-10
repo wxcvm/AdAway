@@ -24,6 +24,16 @@ int main(void) {
     CHECK(!listener_idle_due(&c, 90000, timeout));
     c.is_draining = 0; c.is_closing = 1;
     CHECK(!listener_idle_due(&c, 90000, timeout));
-    puts("PASS: admission, HTTP accounting, WebSocket, activity and idle boundary");
+    struct mg_connection tls = {0};
+    CHECK(!listener_tls_handshake_error(&tls, MG_EV_ERROR));
+    tls.is_tls = 1;
+    CHECK(!listener_tls_handshake_error(&tls, MG_EV_ERROR)); /* established TLS */
+    tls.is_tls_hs = 1;
+    CHECK(listener_tls_handshake_error(&tls, MG_EV_ERROR));
+    CHECK(!listener_tls_handshake_error(&tls, MG_EV_CLOSE));
+    CHECK(!listener_tls_handshake_error(&tls, MG_EV_TLS_HS));
+    tls.is_tls_hs = 0;
+    CHECK(!listener_tls_handshake_error(&tls, MG_EV_ERROR));
+    puts("PASS: admission, HTTP accounting, WebSocket, activity, idle and TLS error classification");
     return 0;
 }
