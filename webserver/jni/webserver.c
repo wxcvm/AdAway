@@ -2670,7 +2670,7 @@ static void ws_push_flush(struct settings *s, uint64_t now) {
  * HTTP endpoint and (optionally) the WebSocket push so both always
  * serve identical data. Adds derived metrics:
  *   - block_rate:      blocked/total as percent (0-100)
- *   - sni_hit_rate:    SNI cache hits / handshakes as percent
+ *   - sni_hit_rate:    SNI cache hits / successful SNI certificate resolutions as percent
  *   - uptime_days:     uptime in days (for long-running daemons)
  *   - daily_peak:      max blocked in any single daily bucket
  */
@@ -2800,7 +2800,11 @@ app_row_full:
     /* Keep the actual count: legacy clients may still read the bounded rate,
        but newer clients must be able to identify inconsistent counters. */
     double block_rate = req > 0 && blk <= req ? (double)blk * 100.0 / (double)req : 0.0;
-    double hit_rate   = hs  > 0 ? (double)hits * 100.0 / (double)hs  : 0.0;
+    /* A cache hit happens before TLS succeeds or fails. Count both reuse and
+       successful certificate generation, independent of the handshake outcome.
+       Convert separately to double to avoid overflow when adding counters. */
+    double sni_resolutions = (double)hits + (double)s_stats.sni_certs_issued;
+    double hit_rate = sni_resolutions > 0.0 ? (double)hits * 100.0 / sni_resolutions : 0.0;
     uint64_t daily_peak = 0;
     for (int i = 0; i < DAILY_SLOTS; i++)
         if (s_daily[i].blocked > daily_peak) daily_peak = s_daily[i].blocked;

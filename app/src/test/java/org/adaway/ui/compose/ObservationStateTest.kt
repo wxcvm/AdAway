@@ -24,9 +24,17 @@ class ObservationStateTest {
         assertNull(inconsistent.localBlockPercent)
         assertTrue(inconsistent.inconsistentRequestCounts)
         assertEquals(11L, inconsistent.totalBlocked)
-        assertNull(ServerStats(tlsHandshakes = 0).sniCachePercent)
-        assertNull(ServerStats(tlsHandshakes = 10, sniCacheHits = 11).sniCachePercent)
-        assertEquals(40.0, ServerStats(tlsHandshakes = 10, sniCacheHits = 4).sniCachePercent)
+        assertNull(ServerStats().sniCachePercent)
+        assertNull(ServerStats(sniCacheHits = -1, sniCertsIssued = 1).sniCachePercent)
+        assertNull(ServerStats(sniCacheHits = 1, sniCertsIssued = -1).sniCachePercent)
+        assertEquals(0.0, ServerStats(sniCertsIssued = 10).sniCachePercent)
+        assertEquals(100.0, ServerStats(sniCacheHits = 10).sniCachePercent)
+        assertEquals(40.0, ServerStats(tlsHandshakes = 0, sniCacheHits = 4, sniCertsIssued = 6).sniCachePercent)
+        assertEquals(50.0, ServerStats(sniCacheHits = Long.MAX_VALUE, sniCertsIssued = Long.MAX_VALUE).sniCachePercent)
+        val observed = ServerStats(tlsHandshakes = 1691762, tlsFailures = 759252,
+            sniCacheHits = 2404808, sniCertsIssued = 18877)
+        assertEquals(99.221143, observed.sniCachePercent!!, 0.001)
+        assertEquals(observed.sniCachePercent, observed.copy(tlsHandshakes = 0, tlsFailures = 0).sniCachePercent)
     }
 
     @Test fun missingMalformedAndValidEmptyAreDifferentEvidence() {
