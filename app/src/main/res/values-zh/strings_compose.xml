@@ -704,7 +704,7 @@
     <string name="compose_rule_inspect_title">域名规则诊断</string>
     <string name="compose_rule_inspect_host">域名</string>
     <string name="compose_rule_inspect_run">检查</string>
-    <string name="compose_rule_inspect_limit">仅检查本地 Java 规则策略，不检测系统 DNS、实际 Hosts、Native 规则或外部 VPN 缓存。</string>
+    <string name="compose_rule_inspect_limit">本地 Java 策略与应用可见 Hosts 为只读观测。可选解析查询使用当前应用的网络，可能访问已配置的 DNS 服务；不能据此确定外部 VPN 缓存归属。</string>
     <string name="compose_rule_inspect_error">域名无效或本地规则不可用。</string>
     <string name="compose_rule_inspect_generation">已发布 Java 规则代次：%1$d</string>
     <string name="compose_rule_inspect_preview">数据库预览（未发布）</string>
@@ -712,4 +712,8 @@
     <string name="compose_rule_inspect_match">命中规则：%1$s（%2$s）</string>
     <string name="compose_rule_inspect_source">来源 #%1$d：%2$s</string>
     <string name="compose_rule_inspect_order">规则顺序：%1$d</string>
+    <string name="compose_rule_inspect_hosts">当前应用可见的 Hosts</string>
+    <string name="compose_rule_inspect_hosts_none">当前文件无精确匹配项</string>
+    <string name="compose_rule_inspect_unavailable">不可用或检查失败</string>
+    <string name="compose_rule_inspect_resolve">使用当前应用的 Android 解析器查询</string>
 </resources>
