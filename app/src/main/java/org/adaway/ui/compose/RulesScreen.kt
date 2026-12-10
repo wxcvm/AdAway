@@ -233,6 +233,7 @@ fun RulesScreen(
     // "View the system hosts file" dialog: the rules screen is exactly where a
     // user asks "what is actually applied on this device?".
     var showHostsDialog by remember { mutableStateOf(false) }
+    var showDecisionDialog by remember { mutableStateOf(false) }
     var systemHosts by remember { mutableStateOf<String?>(null) }
 
     fun reloadSources() {
