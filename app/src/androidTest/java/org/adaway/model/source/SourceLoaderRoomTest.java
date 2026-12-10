@@ -83,6 +83,21 @@ public class SourceLoaderRoomTest {
                 model.getRuleSnapshot().decide("ads.test", 28, 1).action);
     }
 
+    @Test public void exemptionExportSelectsEnabledDistinctHostsBeforeLimit() {
+        {
+            for (int i = 0; i < 5; i++) {
+                HostListItem row = new HostListItem(); row.setHost(i < 2 ? "a.test" : "b.test");
+                row.setSourceId(i == 4 ? 2 : 1); row.setType(ListType.ALLOWED);
+                row.setEnabled(i != 2); database.hostsListItemDao().insert(row);
+            }
+            HostListItem disabled = new HostListItem(); disabled.setHost("c.test"); disabled.setSourceId(2);
+            disabled.setType(ListType.ALLOWED); disabled.setEnabled(true); database.hostsListItemDao().insert(disabled);
+            database.hostsSourceDao().setSourceEnabled(2, false);
+            assertEquals(java.util.Arrays.asList("a.test", "b.test"), database.hostsListItemDao().getEnabledExemptionHosts(3));
+            assertEquals(java.util.Arrays.asList("a.test"), database.hostsListItemDao().getEnabledExemptionHosts(1));
+        }
+    }
+
     @Test public void atomicRuleEditingWorksOnTheSupportedAndroidRuntime() throws Exception {
         Context context = ApplicationProvider.getApplicationContext();
         java.io.File file = java.io.File.createTempFile("adaway-rule-test-", ".txt", context.getCacheDir());
