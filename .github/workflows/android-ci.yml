@@ -311,6 +311,15 @@ jobs:
           # pointer immediately before any public write; never replace a numeric
           # immutable release or move a newer stable pointer backwards.
           current=$(mktemp -d)
+          check_preview_floor() {
+            # Use the same fixed public feed as in-place preview clients.
+            # Missing or malformed data blocks rather than assuming there is no preview.
+            curl -fsSL --proto '=https' --proto-redir '=https' --max-time 30 --max-filesize 131072 \
+              "https://github.com/wxcvm/AdAway/releases/download/android-preview/manifest.json" -o "$current/preview.json"
+            python3 tools/check-stable-preview-floor.py --preview "$current/preview.json" \
+              --candidate release-assets/manifest.json --code "$VERSION_CODE"
+          }
+          check_preview_floor
           gh release download android-latest --repo "$GITHUB_REPOSITORY" --pattern manifest.json --dir "$current"
           python3 tools/check-stable-release-order.py --previous "$current/manifest.json" --version "$VERSION_NAME" --code "$VERSION_CODE"
           if gh release view "$VERSION_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -332,6 +341,7 @@ jobs:
           gh release download "$VERSION_NAME" --repo "$GITHUB_REPOSITORY" \
             --pattern '*.apk' --pattern manifest.json --dir "$downloaded"
           python3 tools/verify-stable-handoff.py release-assets "$downloaded"
+          check_preview_floor
           gh release edit "$VERSION_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
           # Confirm the pointer is still older after the download verification.
           rm -f "$current/manifest.json"
@@ -340,6 +350,7 @@ jobs:
 
           # Legacy fixed-name ARM64 downloads remain supported; the new
           # manifest points at immutable ABI-specific release attachments.
+          check_preview_floor
           gh release upload android-latest release-assets/ADBlock-latest.apk \
             --repo "$GITHUB_REPOSITORY" --clobber
           gh release upload android-latest release-assets/manifest.json \
