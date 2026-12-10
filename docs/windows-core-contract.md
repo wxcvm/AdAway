@@ -30,14 +30,20 @@ Android M1 提供 `TrafficCoreContract`、`RuleSnapshotRepository` 与原生 `tr
 
 ## 2. /internal-stats 的 JSON 字段
 
-权威来源：webserver/jni/webserver.c 与 query_log_store.inc 中构造 JSON 的代码；本清单涵盖统计、日志及控制响应，共 78 个字段。抽取 C 字符串中的转义 JSON 键（包括短键和大小写），不把条件表达式中的普通字符串当作字段。
+权威来源：webserver/jni/webserver.c 与 query_log_store.inc 中构造 JSON 的代码；本清单涵盖统计、日志、控制及规则诊断响应，共 85 个字段。抽取 C 字符串中的转义 JSON 键（包括短键和大小写），不把条件表达式中的普通字符串当作字段。
 客户端只读需要的字段，允许服务端新增字段（向后兼容），但不得改变既有字段的含义。
 
 - `action`
 - `active_connections`
+- `allow_generation`
+- `allow_last_update_valid`
+- `allow_match`
 - `anchor`
 - `apps`
+- `block_count`
+- `block_generation`
 - `block_image_count`
+- `block_match`
 - `block_rate`
 - `blocked`
 - `blocked_api`
@@ -81,6 +87,7 @@ Android M1 提供 `TrafficCoreContract`、`RuleSnapshotRepository` 与原生 `tr
 - `path`
 - `pathTruncated`
 - `pin_refused`
+- `proxy_filter`
 - `qlog`
 - `queryKey`
 - `query_log`
@@ -111,6 +118,10 @@ Android M1 提供 `TrafficCoreContract`、`RuleSnapshotRepository` 与原生 `tr
 - `uid`
 - `uptime_days`
 - `uptime_seconds`
+
+### 本机 Native 规则诊断
+
+`GET /internal-rule-state?host=example.com` 仅接受本机管理端口、不带 Origin 的 GET。它观察已发布的拦截与豁免快照，不读取或重载规则文件、不发起 DNS 或上游连接。返回 host、proxy_filter（代理过滤模式）、block_generation（拦截代次）、block_count（快照条目数）、block_match（拦截判定）、allow_generation（豁免代次）、allow_match（豁免判定）、allow_last_update_valid（最近记录的豁免文件更新有效状态）。代次为 0 表示尚无已发布快照；非代理过滤模式不应将拦截快照结果解释为实际请求结果。各代次仅在本进程中有意义，不表示 Java、Hosts 与 Native 的跨层一致性。旧服务端不支持此接口时，客户端显示不可用。
 
 ## 3. 规则与策略文件（以源码为准）
 
