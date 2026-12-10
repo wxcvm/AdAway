@@ -214,7 +214,7 @@ class StatsViewModel @JvmOverloads constructor(
         hostsListItemDao.deleteUserFromHost(host)
     }, onDone)
 
-    private fun editLocalRules(edit: () -> Unit, onDone: (Boolean) -> Unit) {
+    private fun editLocalRules(edit: () -> Unit, onDone: (Boolean) -> Unit, applyWhenPaused: Boolean = true) {
         if (!_syncing.compareAndSet(false, true)) { onDone(false); return }
         _syncStatus.value = HostsSyncStatus.RUNNING
         viewModelScope.launch {
@@ -226,7 +226,8 @@ class StatsViewModel @JvmOverloads constructor(
                     app.getSourceModel().editRules { edit() }
                     committed = true
                     failure = HostsSyncStatus.APPLY_FAILED
-                    adBlockModel.apply()
+                    // Adding an exemption must not turn paused protection back on.
+                    if (applyWhenPaused || adBlockModel.isApplied().value == true) adBlockModel.apply()
                     failure = HostsSyncStatus.SERVER_REFRESH_FAILED
                     check(WebServerUtils.exportBlockList(app) >= 0)
                     exportExemptions(app)
@@ -335,7 +336,7 @@ class StatsViewModel @JvmOverloads constructor(
         if (normalized.isEmpty()) { onDone(0); return }
         editLocalRules({
             org.adaway.model.source.SourceModel.writeUserExemptions(hostsListItemDao, normalized)
-        }) { committed -> onDone(if (committed) normalized.size else 0) }
+        }, { committed -> onDone(if (committed) normalized.size else 0) }, applyWhenPaused = false)
     }
 
     /**
