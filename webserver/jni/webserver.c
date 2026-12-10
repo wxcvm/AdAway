@@ -3712,11 +3712,36 @@ static void fn(struct mg_connection *c, int ev, void *ev_data) {
                         mg_match(hm->uri, mg_str("/internal-qlog"), NULL) ||
                         mg_match(hm->uri, mg_str("/internal-ws"), NULL) ||
                         mg_match(hm->uri, mg_str("/internal-test"), NULL) ||
+                        mg_match(hm->uri, mg_str("/internal-rule-state"), NULL) ||
                         mg_match(hm->uri, mg_str("/control"), NULL);
         if (!internal) {
             mg_http_reply(c, 404, "Content-Type: text/plain\r\n", "not found");
             return;
         }
+    }
+
+    /* Local, read-only snapshot inspection. No forwarding, file reload or traffic counters. */
+    if (mg_match(hm->uri, mg_str("/internal-rule-state"), NULL)) {
+        if (!local_peer || !s->stats_port || mg_ntohs(c->loc.port) != (uint16_t)s->stats_port ||
+            mg_http_get_header(hm, "Origin") != NULL || mg_strcmp(hm->method, mg_str("GET")) != 0) {
+            mg_http_reply(c, 403, "Cache-Control: no-store\r\n", "forbidden");
+            return;
+        }
+        char raw[254], host[254];
+        int len = mg_http_get_var(&hm->query, "host", raw, sizeof(raw));
+        if (len <= 0 || len > 253 || strlen(raw) != (size_t)len || !dr_domain(raw, host, false)) {
+            mg_http_reply(c, 400, "Cache-Control: no-store\r\n", "invalid domain");
+            return;
+        }
+        struct bs_result block = bs_query(&s_native_block_rules, host);
+        struct da_result allow = da_observe(&s_domain_allow_repository, host);
+        mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
+            "{\"host\":\"%s\",\"proxy_filter\":%s,\"block_generation\":%llu,\"block_count\":%llu,"
+            "\"block_match\":%s,\"allow_generation\":%llu,\"allow_match\":%s,\"allow_last_update_valid\":%s}",
+            host, s->proxy_filter ? "true" : "false", (unsigned long long)block.generation,
+            (unsigned long long)block.count, block.decision.action == CORE_NXDOMAIN ? "true" : "false",
+            (unsigned long long)allow.generation, allow.allowed ? "true" : "false", allow.update_valid ? "true" : "false");
+        return;
     }
 
     /*
