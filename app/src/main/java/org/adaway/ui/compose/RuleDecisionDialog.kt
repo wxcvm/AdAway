@@ -25,6 +25,7 @@ internal data class RuleDecisionInspection(
     val a: RuleSnapshotRepository.Resolution,
     val aaaa: RuleSnapshotRepository.Resolution,
     val sourceLabel: String?,
+    val hosts: List<String>?,
 )
 
 @Composable
@@ -33,6 +34,9 @@ internal fun RuleDecisionDialog(viewModel: StatsViewModel, initialHost: String, 
     var result by remember { mutableStateOf<RuleDecisionInspection?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
+    var resolved by remember { mutableStateOf<List<String>?>(null) }
+    var resolveFailed by remember { mutableStateOf(false) }
+    var resolving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -41,8 +45,8 @@ internal fun RuleDecisionDialog(viewModel: StatsViewModel, initialHost: String, 
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.compose_rule_inspect_limit))
                 OutlinedTextField(
-                    value = host, onValueChange = { host = it; result = null; error = false },
-                    enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    value = host, onValueChange = { host = it; result = null; error = false; resolved = null; resolveFailed = false },
+                    enabled = !busy && !resolving, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     label = { Text(stringResource(R.string.compose_rule_inspect_host)) },
                 )
                 if (busy) Text(stringResource(R.string.compose_rules_loading))
@@ -55,6 +59,21 @@ internal fun RuleDecisionDialog(viewModel: StatsViewModel, initialHost: String, 
                     hit.a.address?.let { Text("IPv4: $it") }
                     Text("AAAA: ${hit.aaaa.decision.action.name} / ${hit.aaaa.decision.reason.name}")
                     hit.aaaa.address?.let { Text("IPv6: $it") }
+                    Text(stringResource(R.string.compose_rule_inspect_hosts), style = MaterialTheme.typography.titleSmall)
+                    Text(hit.hosts?.let { if (it.isEmpty()) stringResource(R.string.compose_rule_inspect_hosts_none) else it.joinToString("\n") }
+                        ?: stringResource(R.string.compose_rule_inspect_unavailable))
+                    TextButton(enabled = !resolving && !busy, onClick = {
+                        resolving = true; resolveFailed = false; resolved = null
+                        scope.launch {
+                            try { resolved = viewModel.inspectSystemResolution(hit.host) }
+                            catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { resolveFailed = true }
+                            finally { resolving = false }
+                        }
+                    }) { Text(stringResource(R.string.compose_rule_inspect_resolve)) }
+                    if (resolving) Text(stringResource(R.string.compose_rules_loading))
+                    if (resolveFailed) Text(stringResource(R.string.compose_rule_inspect_unavailable))
+                    resolved?.let { Text(it.joinToString("\n")) }
                     val rule = hit.a.rule
                     if (rule == null) {
                         Text(stringResource(R.string.compose_rule_inspect_no_match))
@@ -69,9 +88,9 @@ internal fun RuleDecisionDialog(viewModel: StatsViewModel, initialHost: String, 
             }
         },
         confirmButton = {
-            TextButton(enabled = !busy && host.isNotBlank(), onClick = {
+            TextButton(enabled = !busy && !resolving && host.isNotBlank(), onClick = {
                 val query = host
-                busy = true; error = false; result = null
+                busy = true; error = false; result = null; resolved = null; resolveFailed = false
                 scope.launch {
                     try { result = viewModel.inspectRuleDecision(query) }
                     catch (e: CancellationException) { throw e }
