@@ -9,7 +9,14 @@ on:
       - 'tools/test_prepare_preview_feed.py'
       - 'tools/verify_webserver_apk*'
       - 'tools/compare_apk_signers.py'
+      - 'tools/check-stable-signer-reference.py'
+      - 'tools/test_stable_signer_reference.py'
+      - '.github/workflows/android-ci.yml'
+      - 'tools/check-stable-preview-floor.py'
+      - 'tools/test_stable_preview_floor.py'
       - 'tools/android_release_version.py'
+      - 'tools/check-stable-release-order.py'
+      - 'tools/test_android_candidate_release_floor.py'
   # Keep the expensive full candidate build opt-in for ordinary app changes.
   workflow_dispatch:
     inputs:
@@ -53,6 +60,9 @@ jobs:
         run: |
           python3 tools/check_stats_contract.py
           python3 -m unittest discover -s tools -p 'test_prepare_preview_feed.py'
+          python3 -m unittest discover -s tools -p 'test_stable_signer_reference.py'
+          python3 -m unittest discover -s tools -p 'test_stable_preview_floor.py'
+          python3 -m unittest discover -s tools -p 'test_android_candidate_release_floor.py'
           python3 tools/verify_webserver_apk_test.py
       - name: Prepare same optimized assets as production
         shell: bash
@@ -79,8 +89,7 @@ jobs:
               -PnativeAbi="$abi" -Pandroid.injected.build.abi="$abi"
             python3 tools/verify_webserver_apk.py --apk-root app/build --variant release --abi "$abi" \
               --executable "webserver/build/generated/webserverJniLibs/release/$abi/libwebserver_exec.so" \
-              --write-apk-path-file "$stage/verified-apk.txt" | tee "$stage/NATIVE-VERIFICATION.txt"
-            cp -- "$(cat "$stage/verified-apk.txt")" "$stage/unsigned.apk"
+              --stage-gradle-apk "$stage/unsigned.apk" | tee "$stage/NATIVE-VERIFICATION.txt"
             cp -- "webserver/build/generated/webserverJniLibs/release/$abi/libwebserver_exec.so" "$stage/libwebserver_exec.so"
             cp -- "tcpdump/build/generated/tcpdumpJniLibs/release/$abi/libtcpdump_exec.so" "$stage/libtcpdump_exec.so"
             if [[ "$abi" == riscv64 ]]; then
@@ -129,15 +138,16 @@ jobs:
           if [[ "$PRODUCTION_SIGNING" == true ]]; then
             reference="$RUNNER_TEMP/stable-signing-reference"
             mkdir -p "$reference"
-            stable_tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
-            [[ "$stable_tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
-            gh release download "$stable_tag" --repo "$GITHUB_REPOSITORY" \
-              --pattern ADBlock-latest.apk --dir "$reference"
+            gh release download android-latest --repo "$GITHUB_REPOSITORY" \
+              --pattern ADBlock-latest.apk --pattern manifest.json --dir "$reference"
             "$bt/apksigner" verify --verbose --print-certs "$reference/ADBlock-latest.apk" > "$reference/signer.txt"
             "$bt/aapt" dump badging "$reference/ADBlock-latest.apk" > "$reference/identity.txt"
-            grep -Fq "package: name='com.wxcvm.Adaway'" "$reference/identity.txt"
-            stable_code=$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" "$reference/identity.txt" | head -1)
-            test "$CANDIDATE_VERSION_CODE" -gt "$stable_code"
+            python3 tools/check-stable-signer-reference.py "$reference/manifest.json" \
+              "$reference/identity.txt" "$reference/signer.txt" "$reference/ADBlock-latest.apk" "$CANDIDATE_VERSION_CODE"
+            mkdir -p "$reference/readback"
+            gh release download android-latest --repo "$GITHUB_REPOSITORY" \
+              --pattern manifest.json --dir "$reference/readback"
+            cmp -- "$reference/manifest.json" "$reference/readback/manifest.json"
           fi
           for abi in $CANDIDATE_ABIS; do
             case "$abi" in
@@ -164,6 +174,18 @@ jobs:
           done
           printf '%s\n' 'CI candidate only; not an approved release.' > release-assets/RELEASE-NOTES.md
           python3 tools/prepare-preview-feed.py --stable
+          # BEGIN production publishability checks
+          if [[ "$PRODUCTION_SIGNING" == true ]]; then
+            # This is still evidence-only. Use the same floor and ordering
+            # validators as publishing, without writing or advancing any feed.
+            curl -fsSL --proto '=https' --proto-redir '=https' --max-time 30 --max-filesize 131072 \
+              "https://github.com/wxcvm/AdAway/releases/download/android-preview/manifest.json" -o "$reference/preview.json"
+            python3 tools/check-stable-preview-floor.py --preview "$reference/preview.json" \
+              --candidate release-assets/manifest.json --code "$CANDIDATE_VERSION_CODE"
+            python3 tools/check-stable-release-order.py --previous "$reference/manifest.json" \
+              --version "$STABLE_TAG" --code "$CANDIDATE_VERSION_CODE"
+          fi
+          # END production publishability checks
           python3 - <<'PY'
           import hashlib, json, os
           from pathlib import Path

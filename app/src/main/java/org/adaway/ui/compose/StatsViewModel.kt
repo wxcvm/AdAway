@@ -198,6 +198,46 @@ class StatsViewModel @JvmOverloads constructor(
         }
     }
 
+    /** Inspect a single immutable Java rule snapshot without changing protection or networking. */
+    internal suspend fun inspectRuleDecision(raw: String): RuleDecisionInspection =
+        withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val host = org.adaway.model.source.DomainSourceParser.canonicalDomain(raw.trim())
+                ?: throw IllegalArgumentException("Invalid domain")
+            val app = getApplication<org.adaway.AdAwayApplication>()
+            val published = app.getSourceModel().readPublishedRuleSnapshot()
+            val isPublished = published.generation > 0
+            val snapshot = if (isPublished) published else
+                database.runInTransaction(java.util.concurrent.Callable {
+                    org.adaway.model.source.PersistedRuleSnapshots.prepare(hostsListItemDao, 1)
+                        ?: throw IllegalStateException("Invalid stored rules")
+                })
+            val a = snapshot.resolve(host, 1, 1)
+            val aaaa = snapshot.resolve(host, 28, 1)
+            val sourceId = a.rule?.sourceId
+            val sourceLabel = sourceId?.let { id ->
+                database.hostsSourceDao().getById(id.toInt()).orElse(null)?.label
+            }
+            val hosts = try {
+                java.io.File("/system/etc/hosts").bufferedReader().use {
+                    org.adaway.model.source.HostsObservation.inspect(it, host)
+                }
+            } catch (e: java.io.IOException) { null }
+              catch (e: SecurityException) { null }
+            RuleDecisionInspection(host, if (isPublished) snapshot.generation else null, a, aaaa, sourceLabel, hosts)
+        }
+
+    internal suspend fun inspectNativeRules(host: String): org.json.JSONObject? =
+        withContext(kotlinx.coroutines.Dispatchers.IO) {
+            org.adaway.util.WebServerStats.inspectNativeRules(host)
+        }
+
+    /** Explicit user-triggered lookup through this app's normal Android resolver. */
+    internal suspend fun inspectSystemResolution(host: String): List<String> =
+        withContext(kotlinx.coroutines.Dispatchers.IO) {
+            require(host == org.adaway.model.source.DomainSourceParser.canonicalDomain(host))
+            java.net.InetAddress.getAllByName(host).mapNotNull { it.hostAddress }.distinct()
+        }
+
     /** Local edits rebuild the active snapshot without requiring a source download. */
     fun setSourceEnabled(id: Int, enabled: Boolean, onDone: (Boolean) -> Unit) = editLocalRules({
         val dao = database.hostsSourceDao()
@@ -214,7 +254,7 @@ class StatsViewModel @JvmOverloads constructor(
         hostsListItemDao.deleteUserFromHost(host)
     }, onDone)
 
-    private fun editLocalRules(edit: () -> Unit, onDone: (Boolean) -> Unit) {
+    private fun editLocalRules(edit: () -> Unit, onDone: (Boolean) -> Unit, applyWhenPaused: Boolean = true) {
         if (!_syncing.compareAndSet(false, true)) { onDone(false); return }
         _syncStatus.value = HostsSyncStatus.RUNNING
         viewModelScope.launch {
@@ -226,7 +266,8 @@ class StatsViewModel @JvmOverloads constructor(
                     app.getSourceModel().editRules { edit() }
                     committed = true
                     failure = HostsSyncStatus.APPLY_FAILED
-                    adBlockModel.apply()
+                    // Adding an exemption must not turn paused protection back on.
+                    if (applyWhenPaused || adBlockModel.isApplied().value == true) adBlockModel.apply()
                     failure = HostsSyncStatus.SERVER_REFRESH_FAILED
                     check(WebServerUtils.exportBlockList(app) >= 0)
                     exportExemptions(app)
@@ -284,18 +325,15 @@ class StatsViewModel @JvmOverloads constructor(
     /**
      * 把规则库里的 ALLOWED 条目导出成原生读取的 `domain_allowlist.txt`。
      *
-     * <p>放在 ViewModel 而不是 WebServerUtils：后者是纯 JVM 工具类，一旦在那里引用
-     * Room 的 DAO，JVM 单元测试环境里没有生成的实现，抛出的往往是 `Error` 而不是
-     * `Exception`（普通 catch 兜不住），会把与导出无关的测试一起带崩。这里在协程的
-     * IO 上下文里调用，并显式兜住 `Throwable`：导出失败只是豁免名单不刷新，不该影响
-     * 规则本身的写入。</p>
+     * 由 IO 调用方处理失败；不能将数据库保存成功误报为文件发布成功。
+     * AtomicRuleFile 在发布失败时保留旧文件。
      */
-    private suspend fun exportExemptions(app: Application) {
-        try {
-            val allowed = hostsListItemDao.getListByType(
-                org.adaway.db.entity.ListType.ALLOWED.value,
-                10000,
-            )
+    private fun exportExemptions(app: Application) {
+            // Match DR_MAX_ENTRIES in domain_rule_snapshot.h; request one extra
+            // so an oversized export fails explicitly instead of truncating.
+            val limit = 100_000
+            val allowed = hostsListItemDao.getEnabledExemptionHosts(limit + 1)
+            check(allowed.size <= limit) { "Domain exemption export exceeds native limit" }
             val file = java.io.File(
                 org.adaway.util.WebServerUtils.getResourcePath(app).toFile(),
                 "domain_allowlist.txt",
@@ -303,23 +341,17 @@ class StatsViewModel @JvmOverloads constructor(
             file.parentFile?.mkdirs()
             org.adaway.model.source.AtomicRuleFile.write(file) { writer ->
                 writer.write("# 由 ADBlock 生成：按域名解除过滤（原生服务器按文件变化重载）\n")
-                for (item in allowed) {
-                    val host = org.adaway.model.rules.ExemptionRules.normalize(item.host.orEmpty()) ?: continue
-                    if (item.isEnabled && host.isNotEmpty() && !host.startsWith("#")) {
-                        writer.write(host)
-                        writer.write("\n")
-                    }
+                for (raw in allowed) {
+                    val host = org.adaway.model.rules.ExemptionRules.normalize(raw) ?: continue
+                    writer.write(host)
+                    writer.write("\n")
                 }
             }
-            Timber.i("Exported %d exemption(s) to %s", allowed.size, file.absolutePath)
-        } catch (throwable: Throwable) {
-            Timber.w(throwable, "Failed to export the domain allow list")
-        }
+            Timber.i("Exported domain exemptions to %s", file.absolutePath)
     }
 
     /**
-     * 只放行一个域：写规则库（ALLOWED，单一事实来源），随后导出豁免名单。
-     * 原生服务器按 domain_allowlist.txt 的文件指纹重载，所以无需重启。
+     * 只放行一个域：使用与普通用户规则相同的事务、快照发布和应用流程。
      */
     fun allowHost(host: String, onDone: () -> Unit = {}) {
         addExemptionRules(listOf(host)) { onDone() }
@@ -332,31 +364,11 @@ class StatsViewModel @JvmOverloads constructor(
      * @param onDone 实际写入的条数。
      */
     fun addExemptionRules(hosts: List<String>, onDone: (Int) -> Unit) {
-        viewModelScope.launch {
-            val added = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                var count = 0
-                for (host in hosts) {
-                    try {
-                        val item = org.adaway.db.entity.HostListItem()
-                        item.host = host
-                        item.type = org.adaway.db.entity.ListType.ALLOWED
-                        item.sourceId = 1
-                        hostsListItemDao.insert(item)
-                        hostEntryDao.allowHost(host)
-                        count++
-                    } catch (e: Exception) {
-                        Timber.w(e, "Failed to add exemption %s", host)
-                    }
-                }
-                if (count > 0) {
-                    val app = getApplication<Application>()
-                    org.adaway.util.WebServerUtils.exportBlockList(app)
-                    exportExemptions(app)
-                }
-                count
-            }
-            onDone(added)
-        }
+        val normalized = hosts.mapNotNull(org.adaway.model.rules.ExemptionRules::normalize).distinct()
+        if (normalized.isEmpty()) { onDone(0); return }
+        editLocalRules({
+            org.adaway.model.source.SourceModel.writeUserExemptions(hostsListItemDao, normalized)
+        }, { committed -> onDone(if (committed) normalized.size else 0) }, applyWhenPaused = false)
     }
 
     /**
@@ -489,6 +501,7 @@ class StatsViewModel @JvmOverloads constructor(
                     adBlockModel.apply()
                     failure = HostsSyncStatus.SERVER_REFRESH_FAILED
                     check(WebServerUtils.exportBlockList(application) >= 0)
+                    exportExemptions(application)
                     // A stopped optional server does not make a Hosts sync fail.
                     if (WebServerUtils.isWebServerReachable(application)) {
                         check(WebServerUtils.reloadConfig())

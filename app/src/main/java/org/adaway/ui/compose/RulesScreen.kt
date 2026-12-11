@@ -233,6 +233,7 @@ fun RulesScreen(
     // "View the system hosts file" dialog: the rules screen is exactly where a
     // user asks "what is actually applied on this device?".
     var showHostsDialog by remember { mutableStateOf(false) }
+    var showDecisionDialog by remember { mutableStateOf(false) }
     var systemHosts by remember { mutableStateOf<String?>(null) }
 
     fun reloadSources() {
@@ -268,6 +269,9 @@ fun RulesScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.compose_rules_title)) },
                 actions = {
+                    IconButton(onClick = { showDecisionDialog = true }) {
+                        Icon(Icons.Outlined.Info, contentDescription = stringResource(R.string.compose_rule_inspect_title))
+                    }
                     IconButton(onClick = {
                         systemHosts = null
                         showHostsDialog = true
@@ -601,6 +605,9 @@ fun RulesScreen(
     }
 
     // ── 查看系统 hosts（/system/etc/hosts，含 Magisk 系统级覆盖）──
+    if (showDecisionDialog) {
+        RuleDecisionDialog(viewModel, initialHost = searchQuery, onDismiss = { showDecisionDialog = false })
+    }
     if (showHostsDialog) {
         AlertDialog(
             onDismissRequest = { showHostsDialog = false },

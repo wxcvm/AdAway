@@ -106,6 +106,22 @@ public class ListenerSettingsDeviceTest {
             assertEquals(output, 0, new JSONObject(output).getInt("https6"));
         }
     }
+    @Test public void allInterfaceStatusUsesEffectivePairNotStaleLegacyFlag() {
+        Context application = ApplicationProvider.getApplicationContext();
+        android.content.SharedPreferences prefs = application.getSharedPreferences("listener-scope-fixture", Context.MODE_PRIVATE);
+        Context isolated = new android.content.ContextWrapper(application) {
+            @Override public android.content.SharedPreferences getSharedPreferences(String name, int mode) { return prefs; }
+        };
+        try {
+            assertTrue(prefs.edit().clear().putBoolean("bind_all", false)
+                    .putString("listen_ipv4", "0.0.0.0").putString("listen_ipv6", "::").commit());
+            assertTrue(org.adaway.util.WebServerUtils.isBindAll(isolated));
+            assertTrue(prefs.edit().putBoolean("bind_all", true)
+                    .putString("listen_ipv4", "127.0.0.1").putString("listen_ipv6", "::1").commit());
+            assertFalse(org.adaway.util.WebServerUtils.isBindAll(isolated));
+        } finally { assertTrue(prefs.edit().clear().commit()); }
+    }
+
     @Test public void savedLegacyAddressAndExplicitPairRebuildWithDifferentSemantics() {
         Context application = ApplicationProvider.getApplicationContext();
         android.content.SharedPreferences prefs = application.getSharedPreferences("listener-migration-fixture", Context.MODE_PRIVATE);

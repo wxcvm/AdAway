@@ -29,6 +29,11 @@ static inline int listener_poll_timeout(const struct mg_mgr *mgr, bool pending) 
     return 1500;
 }
 
+/* MG_EV_ERROR also covers errors after the TLS handshake completed. */
+static inline bool listener_tls_handshake_error(const struct mg_connection *c, int ev) {
+    return ev == MG_EV_ERROR && c->is_tls && c->is_tls_hs;
+}
+
 /* Release oversized empty buffers after five seconds of inactivity. */
 static inline void listener_trim_idle(struct mg_connection *c, uint64_t now) {
     if (!c->data[sizeof(uint64_t)] || c->is_closing || c->is_draining ||

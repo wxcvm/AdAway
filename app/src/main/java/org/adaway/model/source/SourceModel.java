@@ -127,6 +127,10 @@ public class SourceModel {
         if (this.ruleSnapshots.read().generation == 0) syncHostEntries();
         return this.ruleSnapshots.read();
     }
+    /** Read-only observation: unlike getRuleSnapshot(), this never initializes or writes rules. */
+    public RuleSnapshotRepository.Snapshot readPublishedRuleSnapshot() {
+        return this.ruleSnapshots.read();
+    }
     /**
      * The database, used to wrap each source's parse-and-insert pass in a
      * single transaction - see {@link SourceLoader#parse}.
@@ -422,6 +426,21 @@ public class SourceModel {
      */
     public void syncHostEntries() {
         editRules(() -> {});
+    }
+
+    /** Write explicit user exemptions inside editRules' transaction. */
+    public static void writeUserExemptions(HostListItemDao dao, List<String> hosts) {
+        for (String host : hosts) {
+            if (host == null || !host.equals(DomainSourceParser.canonicalDomain(host)))
+                throw new IllegalArgumentException("Invalid exemption hostname");
+            HostListItem item = new HostListItem();
+            item.setHost(host);
+            item.setType(org.adaway.db.entity.ListType.ALLOWED);
+            item.setSourceId(1);
+            item.setEnabled(true);
+            dao.deleteUserFromHost(host);
+            dao.insert(item);
+        }
     }
 
     /** Commit a local edit and its derived index together, then publish after commit. */

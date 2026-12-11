@@ -1,6 +1,7 @@
 """Validate both packaged native executables and their per-variant provenance."""
 import argparse
 import hashlib
+import shutil
 import struct
 import zipfile
 from pathlib import Path
@@ -10,6 +11,30 @@ def find_apk(root, variant):
     candidates = sorted(root.glob(f'**/apk/{variant}/*.apk'))
     if len(candidates) != 1:
         raise ValueError(f'Expected exactly one {variant} APK under {root}, found {candidates}')
+    return candidates[0]
+
+
+def find_final_apk(root, variant, abi):
+    # AGP 9 can expose the assemble output under intermediates/apk rather
+    # than outputs/apk. Do not inspect the rest of the build tree.
+    candidates = []
+    for directory in (root / 'outputs/apk', root / 'intermediates/apk'):
+        for path in sorted((directory / variant).glob('*.apk')):
+            if path.name not in (f'app-{variant}.apk', f'app-{variant}-unsigned.apk'):
+                continue
+            if not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
+                raise ValueError(f'Invalid Gradle APK output: {path}')
+            with zipfile.ZipFile(path) as apk:
+                names = set(apk.namelist())
+                # A stray native library for another ABI still changes which
+                # devices Android considers compatible. Check the whole lib
+                # layout, not just the ABI of the required server executable.
+                abis = {name.split('/')[1] for name in names
+                        if name.startswith('lib/') and name.endswith('.so')}
+                if abis == {abi} and f'lib/{abi}/libwebserver_exec.so' in names:
+                    candidates.append(path)
+    if len(candidates) != 1:
+        raise ValueError(f'Expected exactly one final {variant} APK for {abi}, found {candidates}')
     return candidates[0]
 
 
@@ -75,12 +100,19 @@ def main():
     parser.add_argument('--apk-root', type=Path, default=Path('app/build'))
     parser.add_argument('--variant', choices=('debug', 'release'), default='release')
     parser.add_argument('--abi', choices=tuple(ABI_MACHINES), default='arm64-v8a')
-    parser.add_argument('--write-apk-path-file', type=Path)
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument('--write-apk-path-file', type=Path)
+    output.add_argument('--stage-gradle-apk', type=Path, help='Verify and stage the single ABI-matching Gradle output outside the build root')
     parser.add_argument('--executable', type=Path, required=True)
     parser.add_argument('--tcpdump-executable', type=Path)
     parser.add_argument('--graphics-path-library', type=Path)
     args = parser.parse_args()
-    apk_path = args.apk if args.apk is not None else find_apk(args.apk_root, args.variant)
+    if args.stage_gradle_apk is not None:
+        if args.apk is not None or args.stage_gradle_apk.resolve().is_relative_to(args.apk_root.resolve()):
+            parser.error('Staging requires Gradle discovery and a destination outside the build root')
+        apk_path = find_final_apk(args.apk_root, args.variant, args.abi)
+    else:
+        apk_path = args.apk if args.apk is not None else find_apk(args.apk_root, args.variant)
     tcpdump = args.tcpdump_executable or Path(f'tcpdump/build/generated/tcpdumpJniLibs/{args.variant}/{args.abi}/libtcpdump_exec.so')
     with zipfile.ZipFile(apk_path) as apk:
         for name, executable in (('webserver', args.executable), ('tcpdump', tcpdump)):
@@ -102,6 +134,10 @@ def main():
                 raise ValueError('Packaged graphics-path differs from this variant\'s generated library')
             print(f'Verified {args.abi} shared library androidx.graphics.path, '
                   f'bytes={len(packaged)}, sha256={hashlib.sha256(packaged).hexdigest()}')
+    if args.stage_gradle_apk:
+        # No old file is accepted if the caller accidentally reuses a stage.
+        with apk_path.open('rb') as source, args.stage_gradle_apk.open('xb') as staged:
+            shutil.copyfileobj(source, staged)
     if args.write_apk_path_file:
         args.write_apk_path_file.write_text(str(apk_path) + '\n', encoding='utf-8')
 

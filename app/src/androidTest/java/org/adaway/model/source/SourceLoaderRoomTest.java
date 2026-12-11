@@ -62,6 +62,61 @@ public class SourceLoaderRoomTest {
         assertEquals(org.adaway.model.traffic.TrafficCoreContract.Action.PASS,
                 model.getRuleSnapshot().decide("child.ads.test", 1, 1).action);
     }
+    @Test public void userExemptionReplacesOldRuleAndSurvivesSnapshotRebuild() throws Exception {
+        load("0.0.0.0 ads.test\n");
+        SourceModel model = new SourceModel(ApplicationProvider.getApplicationContext(), database);
+        HostListItem old = new HostListItem(); old.setHost("ads.test"); old.setSourceId(1);
+        old.setType(ListType.BLOCKED); old.setEnabled(true);
+        model.editRules(() -> database.hostsListItemDao().insert(old));
+        assertNotNull(database.hostEntryDao().getEntry("ads.test"));
+        model.editRules(() -> SourceModel.writeUserExemptions(database.hostsListItemDao(),
+                java.util.Arrays.asList("ads.test", "ads.test")));
+        assertNull(database.hostEntryDao().getEntry("ads.test"));
+        assertEquals(org.adaway.model.traffic.TrafficCoreContract.Action.PASS,
+                model.getRuleSnapshot().decide("ads.test", 1, 1).action);
+        assertEquals(1L, database.hostsListItemDao().getAll().stream()
+                .filter(r -> r.getSourceId() == 1 && r.getHost().equals("ads.test")
+                        && r.isEnabled() && r.getType() == ListType.ALLOWED).count());
+        model.syncHostEntries();
+        assertNull(database.hostEntryDao().getEntry("ads.test"));
+        assertEquals(org.adaway.model.traffic.TrafficCoreContract.Action.PASS,
+                model.getRuleSnapshot().decide("ads.test", 28, 1).action);
+    }
+
+    @Test public void exemptionExportSelectsEnabledDistinctHostsBeforeLimit() {
+        {
+            for (int i = 0; i < 5; i++) {
+                HostListItem row = new HostListItem(); row.setHost(i < 2 ? "a.test" : "b.test");
+                row.setSourceId(i == 4 ? 2 : 1); row.setType(ListType.ALLOWED);
+                row.setEnabled(i != 2); database.hostsListItemDao().insert(row);
+            }
+            HostListItem disabled = new HostListItem(); disabled.setHost("c.test"); disabled.setSourceId(2);
+            disabled.setType(ListType.ALLOWED); disabled.setEnabled(true); database.hostsListItemDao().insert(disabled);
+            database.hostsSourceDao().setSourceEnabled(2, false);
+            assertEquals(java.util.Arrays.asList("a.test", "b.test"), database.hostsListItemDao().getEnabledExemptionHosts(3));
+            assertEquals(java.util.Arrays.asList("a.test"), database.hostsListItemDao().getEnabledExemptionHosts(1));
+        }
+    }
+
+    @Test public void readOnlyInspectionDoesNotInitializeOrReplacePublishedRules() throws Exception {
+        load("0.0.0.0 ads.test\n");
+        SourceModel model = new SourceModel(ApplicationProvider.getApplicationContext(), database);
+        assertEquals(0L, model.readPublishedRuleSnapshot().generation);
+        assertNull(database.hostEntryDao().getEntry("ads.test"));
+        org.adaway.model.traffic.RuleSnapshotRepository.Snapshot preview =
+                PersistedRuleSnapshots.prepare(database.hostsListItemDao(), 1);
+        assertNotNull(preview);
+        assertEquals(2L, preview.resolve("ads.test", 1, 1).rule.sourceId);
+        assertEquals(0L, model.readPublishedRuleSnapshot().generation);
+        assertNull(database.hostEntryDao().getEntry("ads.test"));
+        model.syncHostEntries();
+        org.adaway.model.traffic.RuleSnapshotRepository.Snapshot published = model.readPublishedRuleSnapshot();
+        assertTrue(published.generation > 0);
+        assertEquals(org.adaway.model.traffic.TrafficCoreContract.Action.NXDOMAIN,
+                published.resolve("ads.test", 28, 1).decision.action);
+        assertSame(published, model.readPublishedRuleSnapshot());
+    }
+
     @Test public void atomicRuleEditingWorksOnTheSupportedAndroidRuntime() throws Exception {
         Context context = ApplicationProvider.getApplicationContext();
         java.io.File file = java.io.File.createTempFile("adaway-rule-test-", ".txt", context.getCacheDir());

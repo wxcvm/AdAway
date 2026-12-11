@@ -23,6 +23,14 @@ public final class WebServerStats {
 
     private WebServerStats() {}
 
+    @Nullable
+    public static JSONObject inspectNativeRules(String host) {
+        if (host == null || !host.equals(org.adaway.model.source.DomainSourceParser.canonicalDomain(host)))
+            throw new IllegalArgumentException("Invalid canonical domain");
+        JSONObject result = getJson("/internal-rule-state?host=" + host);
+        return result != null && host.equals(result.optString("host")) ? result : null;
+    }
+
     /** Read the same local stats endpoint on an explicit port (including isolated fixtures). */
     @Nullable
     public static JSONObject getStats(int port) {

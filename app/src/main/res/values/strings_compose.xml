@@ -701,4 +701,23 @@
     <string name="compose_overview_web_summary">Local Web blocking</string>
     <string name="compose_overview_shortcuts">Quick access</string>
     <string name="compose_nav_logs">Logs</string>
+    <string name="compose_rule_inspect_title">Inspect domain decision</string>
+    <string name="compose_rule_inspect_host">Domain name</string>
+    <string name="compose_rule_inspect_run">Inspect</string>
+    <string name="compose_rule_inspect_limit">Local Java policy and app-visible Hosts are read-only observations. The optional resolver query uses the current app network and may contact its configured DNS provider. It cannot identify external VPN cache ownership.</string>
+    <string name="compose_rule_inspect_error">Invalid domain or local rules unavailable.</string>
+    <string name="compose_rule_inspect_generation">Published Java generation: %1$d</string>
+    <string name="compose_rule_inspect_preview">Database preview (not published)</string>
+    <string name="compose_rule_inspect_no_match">No matching rule in this snapshot.</string>
+    <string name="compose_rule_inspect_match">Matched rule: %1$s (%2$s)</string>
+    <string name="compose_rule_inspect_source">Source #%1$d: %2$s</string>
+    <string name="compose_rule_inspect_order">Rule order: %1$d</string>
+    <string name="compose_rule_inspect_hosts">Hosts visible to this app</string>
+    <string name="compose_rule_inspect_hosts_none">No exact entry in the observed file</string>
+    <string name="compose_rule_inspect_unavailable">Unavailable or failed</string>
+    <string name="compose_rule_inspect_resolve">Resolve using this app\'s Android resolver</string>
+    <string name="compose_rule_inspect_native">Native published rule snapshots</string>
+    <string name="compose_rule_inspect_native_block">Block snapshot #%1$d: match %2$s</string>
+    <string name="compose_rule_inspect_native_allow">Exemption snapshot #%1$d: match %2$s</string>
+    <string name="compose_rule_inspect_native_stale">Last recorded exemption update was not confirmed.</string>
 </resources>
