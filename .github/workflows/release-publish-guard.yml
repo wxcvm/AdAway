@@ -138,6 +138,9 @@ jobs:
       - name: Test stable and preview ABI manifest preparation
         run: python3 -m unittest discover -s tools -p 'test_prepare_preview_feed.py'
 
+      - name: Test disabling legacy mirror publication and retention
+        run: python3 -m unittest discover -s tools -p 'test_android_legacy_mirror_choice.py'
+
       - name: Test stable pointer monotonic ordering
         run: python3 -m unittest discover -s tools -p 'test_stable_release_order.py'
 
