@@ -7,6 +7,12 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      sync_legacy_mirror:
+        description: 'Also publish to the legacy Doh-ECH mirror and apply its retention policy'
+        type: boolean
+        required: false
+        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') || startsWith(github.ref, 'refs/tags/v')) && 'stable-publication' || github.ref }}
@@ -305,7 +311,8 @@ jobs:
         if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') || startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          LEGACY_FEED_TOKEN: ${{ secrets.DOH_ECH_TOKEN }}
+          LEGACY_MIRROR_ENABLED: ${{ github.event_name != 'workflow_dispatch' || inputs.sync_legacy_mirror }}
+          LEGACY_FEED_TOKEN: ${{ (github.event_name != 'workflow_dispatch' || inputs.sync_legacy_mirror) && secrets.DOH_ECH_TOKEN || '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -379,7 +386,9 @@ jobs:
           # Old clients of the separate mirror expect a numeric release and
           # legacy ARM64 filename. Retain that compatibility without pointing
           # them at a different repository's ABI metadata.
-          if [[ -n "${LEGACY_FEED_TOKEN:-}" ]]; then
+          if [[ "${LEGACY_MIRROR_ENABLED:-false}" != true ]]; then
+            echo "::notice::Legacy mirror publication and retention explicitly skipped."
+          elif [[ -n "${LEGACY_FEED_TOKEN:-}" ]]; then
             mkdir -p legacy-assets
             cp release-assets/ADBlock-latest.apk legacy-assets/
             printf '{"version":"%s","versionCode":%s,"changelog":"ADBlock %s"}' "$VERSION_NAME" "$VERSION_CODE" "$VERSION_NAME" > legacy-assets/manifest.json
