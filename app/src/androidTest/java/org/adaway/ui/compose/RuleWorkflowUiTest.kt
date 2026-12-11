@@ -645,7 +645,7 @@ class RuleWorkflowUiTest {
         }
         try {
             compose.waitUntil(5000) { started.count == 0L }
-            compose.onNodeWithText("应用并重启").performScrollTo().performClick()
+            compose.onNodeWithText("应用监听地址").performScrollTo().performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithText("已应用本轮监听配置").fetchSemanticsNodes().isNotEmpty() }
             release.countDown()
             compose.waitUntil(5000) { finished.count == 0L }
@@ -726,6 +726,36 @@ class RuleWorkflowUiTest {
         }
     }
 
+    @Test fun listenerScopeAndPortActionsDoNotApplyEachOthersDrafts() {
+        val previous = org.adaway.util.WebServerUtils.getListenerSettings(compose.activity)
+        val calls = java.util.concurrent.CopyOnWriteArrayList<org.adaway.util.ListenerSettings>()
+        val nextPort = (20080..20082).first { it != previous.http && it != previous.https }
+        compose.setContent {
+            AdAwayTheme(dynamicColor = false) { Surface {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+                    ListenerSettingsCard(
+                        applySettings = { _, settings, _, _ -> calls.add(settings); "测试应用完成" },
+                        rootGranted = { false }
+                    )
+                }
+            } }
+        }
+        compose.onNodeWithText("HTTP 端口").performScrollTo().performTextReplacement(nextPort.toString())
+        compose.onNodeWithText("所有接口").performScrollTo().performClick()
+        compose.onNodeWithText("应用监听地址").performScrollTo().performClick()
+        compose.waitUntil(5000) { calls.size == 1 }
+        compose.waitForIdle()
+        assertEquals(previous.http, calls[0].http)
+        assertEquals(previous.https, calls[0].https)
+        assertEquals("0.0.0.0", calls[0].ipv4)
+        assertEquals("::", calls[0].ipv6)
+        compose.onNodeWithText("应用端口").performScrollTo().performClick()
+        compose.waitUntil(5000) { calls.size == 2 }
+        assertEquals(nextPort, calls[1].http)
+        assertEquals(previous.ipv4, calls[1].ipv4)
+        assertEquals(previous.ipv6, calls[1].ipv6)
+    }
+
     @Test fun listenerDraftDoesNotSaveOrRestartBeforeApplyAndRejectsHostnames() {
         val previous = org.adaway.util.WebServerUtils.getHttpPort(compose.activity)
         compose.setContent {
@@ -738,7 +768,7 @@ class RuleWorkflowUiTest {
         compose.onNodeWithText("仅本机（推荐）").performClick()
         compose.onNodeWithText("IPv6 监听地址").assertExists()
         compose.onNodeWithText("IPv4 监听地址").performTextReplacement("localhost")
-        compose.onNodeWithText("应用并重启").performScrollTo().performClick()
+        compose.onNodeWithText("应用监听地址").performScrollTo().performClick()
         compose.onNodeWithText("请输入完整 IPv4", substring = true).performScrollTo().assertIsDisplayed()
         saveScreenshot("listener-invalid-address")
     }

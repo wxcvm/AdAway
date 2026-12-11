@@ -32,6 +32,10 @@ public final class WebServerControl {
         return reply == null ? null : reply.body;
     }
 
+    public static boolean reloadConfigAcknowledged() {
+        return CONFIG_ACK.equals(sendControlCommand("reload_config"));
+    }
+
     public static boolean reloadConfig(String generation) {
         return reloadConfig(generation, WebServerUtils.getStatsHttpPort());
     }

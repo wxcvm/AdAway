@@ -296,7 +296,7 @@ struct webstats {
     uint64_t total_requests;     /* observed non-diagnostic HTTP requests */
     uint64_t total_connections;  /* connections carrying such a request  */
     uint64_t tls_handshakes;     /* TLS handshakes completed        */
-    uint64_t tls_failures;       /* TLS handshake failures          */
+    uint64_t tls_failures;       /* errors during TLS handshake     */
     uint64_t blocked_images;     /* placeholder image served        */
     uint64_t blocked_scripts;    /* empty JS                        */
     uint64_t blocked_styles;     /* empty CSS                       */
@@ -2670,7 +2670,7 @@ static void ws_push_flush(struct settings *s, uint64_t now) {
  * HTTP endpoint and (optionally) the WebSocket push so both always
  * serve identical data. Adds derived metrics:
  *   - block_rate:      blocked/total as percent (0-100)
- *   - sni_hit_rate:    SNI cache hits / handshakes as percent
+ *   - sni_hit_rate:    SNI cache hits / successful SNI certificate resolutions as percent
  *   - uptime_days:     uptime in days (for long-running daemons)
  *   - daily_peak:      max blocked in any single daily bucket
  */
@@ -2800,7 +2800,11 @@ app_row_full:
     /* Keep the actual count: legacy clients may still read the bounded rate,
        but newer clients must be able to identify inconsistent counters. */
     double block_rate = req > 0 && blk <= req ? (double)blk * 100.0 / (double)req : 0.0;
-    double hit_rate   = hs  > 0 ? (double)hits * 100.0 / (double)hs  : 0.0;
+    /* A cache hit happens before TLS succeeds or fails. Count both reuse and
+       successful certificate generation, independent of the handshake outcome.
+       Convert separately to double to avoid overflow when adding counters. */
+    double sni_resolutions = (double)hits + (double)s_stats.sni_certs_issued;
+    double hit_rate = sni_resolutions > 0.0 ? (double)hits * 100.0 / sni_resolutions : 0.0;
     uint64_t daily_peak = 0;
     for (int i = 0; i < DAILY_SLOTS; i++)
         if (s_daily[i].blocked > daily_peak) daily_peak = s_daily[i].blocked;
@@ -2944,22 +2948,25 @@ static bool block_set_contains(const char *host, size_t length) {
     char domain[254]; memcpy(domain, host, length); domain[length] = 0;
     return bs_query(&s_native_block_rules, domain).decision.action == CORE_NXDOMAIN;
 }
-static void block_set_load(const char *resource_dir) {
+static bool block_set_load(const char *resource_dir, bool startup) {
     char path[PATH_MAX];
     int length = snprintf(path, sizeof(path), "%s/blocklist.txt", resource_dir);
     if (length < 0 || (size_t)length >= sizeof(path)) {
-        LOG_WARN("proxy: blocked-host path is invalid; retaining previous rules"); return;
+        LOG_WARN("proxy: blocked-host path is invalid; retaining previous rules"); return false;
     }
 #ifndef _WIN32
     /* Initial startup alone may read the legacy system hosts fallback; an update failure never replaces valid state. */
-    if (bs_query(&s_native_block_rules, "localhost").generation == 0 && access(path, F_OK) != 0 && errno == ENOENT)
+    if (startup && bs_query(&s_native_block_rules, "localhost").generation == 0 && access(path, F_OK) != 0 && errno == ENOENT)
         snprintf(path, sizeof(path), "/system/etc/hosts");
+#else
+    (void)startup;
 #endif
     if (!bs_reload(&s_native_block_rules, path)) {
-        LOG_WARN("proxy: blocked-host update rejected; retaining previous rules"); return;
+        LOG_WARN("proxy: blocked-host update rejected; retaining previous rules"); return false;
     }
     struct bs_result state = bs_query(&s_native_block_rules, "localhost");
     LOG_INFO("proxy: %zu domain rules published at generation %llu", state.count, (unsigned long long)state.generation);
+    return true;
 }
 
 static bool host_is_local(const char *h) {
@@ -3648,7 +3655,7 @@ static void fn(struct mg_connection *c, int ev, void *ev_data) {
         if (ha) ha->tls_ok++;
         return;
     }
-    if (ev == MG_EV_ERROR && c->is_tls) {
+    if (listener_tls_handshake_error(c, ev)) {
         s_stats.tls_failures++;
         uid_t fu = conn_load_uid(c);
         struct appstat *fa = app_find_or_add(fu);
@@ -3705,11 +3712,36 @@ static void fn(struct mg_connection *c, int ev, void *ev_data) {
                         mg_match(hm->uri, mg_str("/internal-qlog"), NULL) ||
                         mg_match(hm->uri, mg_str("/internal-ws"), NULL) ||
                         mg_match(hm->uri, mg_str("/internal-test"), NULL) ||
+                        mg_match(hm->uri, mg_str("/internal-rule-state"), NULL) ||
                         mg_match(hm->uri, mg_str("/control"), NULL);
         if (!internal) {
             mg_http_reply(c, 404, "Content-Type: text/plain\r\n", "not found");
             return;
         }
+    }
+
+    /* Local, read-only snapshot inspection. No forwarding, file reload or traffic counters. */
+    if (mg_match(hm->uri, mg_str("/internal-rule-state"), NULL)) {
+        if (!local_peer || !s->stats_port || mg_ntohs(c->loc.port) != (uint16_t)s->stats_port ||
+            mg_http_get_header(hm, "Origin") != NULL || mg_strcmp(hm->method, mg_str("GET")) != 0) {
+            mg_http_reply(c, 403, "Cache-Control: no-store\r\n", "forbidden");
+            return;
+        }
+        char raw[254], host[254];
+        int len = mg_http_get_var(&hm->query, "host", raw, sizeof(raw));
+        if (len <= 0 || len > 253 || strlen(raw) != (size_t)len || !dr_domain(raw, host, false)) {
+            mg_http_reply(c, 400, "Cache-Control: no-store\r\n", "invalid domain");
+            return;
+        }
+        struct bs_result block = bs_query(&s_native_block_rules, host);
+        struct da_result allow = da_observe(&s_domain_allow_repository, host);
+        mg_http_reply(c, 200, "Content-Type: application/json\r\nCache-Control: no-store\r\n",
+            "{\"host\":\"%s\",\"proxy_filter\":%s,\"block_generation\":%llu,\"block_count\":%llu,"
+            "\"block_match\":%s,\"allow_generation\":%llu,\"allow_match\":%s,\"allow_last_update_valid\":%s}",
+            host, s->proxy_filter ? "true" : "false", (unsigned long long)block.generation,
+            (unsigned long long)block.count, block.decision.action == CORE_NXDOMAIN ? "true" : "false",
+            (unsigned long long)allow.generation, allow.allowed ? "true" : "false", allow.update_valid ? "true" : "false");
+        return;
     }
 
     /*
@@ -4213,9 +4245,19 @@ static void fn(struct mg_connection *c, int ev, void *ev_data) {
                 mg_http_reply(c, 503, "Content-Type: text/plain\r\n", "Block config reload failed");
                 return;
             }
-            /* Rules changed: refresh the transparent-proxy block set too. */
+            /* Validate and publish the exemption snapshot now, not on the next request.
+               localhost is only a local lookup key; no DNS or network I/O occurs. */
+            struct da_result exemptions = da_lookup(&s_domain_allow_repository, "localhost", s->resource_dir);
+            if (!exemptions.update_valid) {
+                mg_http_reply(c, 503, "Content-Type: text/plain\r\n", "Domain exemption reload failed");
+                return;
+            }
+            /* A config ACK must not hide rejection of the active block set. */
             if (s->proxy_filter) {
-                block_set_load(s->resource_dir);
+                if (!block_set_load(s->resource_dir, false)) {
+                    mg_http_reply(c, 503, "Content-Type: text/plain\r\n", "Blocked-host reload failed");
+                    return;
+                }
                 load_cosmetic_css(s->resource_dir);
                 load_cosmetic_rules(s->resource_dir);
             }
@@ -4463,7 +4505,7 @@ int main(int argc, char *argv[]) {
        blocked-host set from the system hosts file (Android). */
     s_mgr = &mgr;
     if (s.proxy_filter) {
-        block_set_load(s.resource_dir);
+        block_set_load(s.resource_dir, true);
         load_cosmetic_css(s.resource_dir);
         load_cosmetic_rules(s.resource_dir);
     }
