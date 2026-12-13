@@ -670,6 +670,9 @@ public class WebServerUtils {
             rootLocked = acquireRootLifecycle(context);
             if (!rootLocked) { Timber.w("Could not acquire cross-process server lifecycle lock"); return false; }
             if (isCurrentWebServerReady(context)) return true;
+            // The user may have opted out while the native lock was pending.
+            if (!org.adaway.helper.PreferenceHelper.getWebServerEnabled(context)
+                    || Thread.currentThread().isInterrupted()) return false;
             startWebServerLocked(context);
             return isCurrentWebServerReady(context);
         } catch (InterruptedException exception) {

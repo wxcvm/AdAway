@@ -1,5 +1,9 @@
 # Preview changes
 
+## Boot and package updates
+- Boot, unlock and package replacement now hand off immediately. Foreground recovery and WorkManager share one attempt instead of competing for root and restarting the same listener.
+- Repeated unlock events no longer reset the scheduled fallback. Explicit retry and package replacement can still replace stale work. Only a verified current server with all configured sockets ready counts as success.
+
 ## Statistics observation and recovery
 - Overview and Statistics now use the same immutable observation: counters, ranking, observation time, source, failure, refreshing and revision.
 - Foreground HTTP polling remains every 10 seconds, including when realtime updates are connected but quiet.

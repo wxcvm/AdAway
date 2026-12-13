@@ -1,5 +1,23 @@
 # Android boot listener recovery
 
+## Broadcast handoff and readiness
+
+The receiver records the trigger and schedules work without holding a broadcast
+open during shell probes, the 10-second lock wait or the 15-second socket wait.
+The foreground service attempts immediately and polls at two-second intervals.
+A separate main-thread deadline ends foreground reporting even during a slow
+probe; it does not forcibly terminate an already running native transaction.
+WorkManager owns delayed retries. Unlocks keep pending work; manual retry and
+package replacement replace the previous job.
+
+Both executors share a process-local admission gate through root readiness and
+current-image reconciliation. A busy caller defers, and completion or exception
+releases admission. Cancellation and opt-out are checked again after probing
+and before reporting readiness. The native lifecycle lock remains authoritative
+across processes. No change to the boot script, network settings or root policy.
+
+## Earlier device evidence
+
 Device observation on 2026-10-20: Android 17/API 37, installed preview.20.
 The persistent boot log records the custom ULA listener failing with bind errno 99
 (address unavailable). The app subsequently records a foreground boot-service timeout.
