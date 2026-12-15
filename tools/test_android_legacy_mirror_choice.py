@@ -1,57 +1,55 @@
-"""Run precisely the legacy mirror shell block with inert commands and credentials."""
+"""Android publication must not write to the retired DoH-ECH mirror."""
 from pathlib import Path
-import subprocess, tempfile, textwrap, unittest
+import re
+import unittest
 
-P=Path(__file__).resolve().parents[1]/'.github/workflows/android-ci.yml'
-START='          # Old clients of the separate mirror expect'
-END='\n\n  release:'
+WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/android-ci.yml"
 
-def emulate(enabled, token):
-    code=P.read_text()
-    start=code.index(START)
-    block=textwrap.dedent(code[start:code.index(END,start)])
-    with tempfile.TemporaryDirectory() as d:
-        fake='''
-set -euo pipefail
-export LEGACY_MIRROR_ENABLED="$1" LEGACY_FEED_TOKEN="$2"
-VERSION_NAME=6.7.6.851
-VERSION_CODE=219147851
-mkdir release-assets
-: > release-assets/ADBlock-latest.apk
-: > release-assets/RELEASE-NOTES.md
-gh() { printf 'CALL %s\\n' "$*"; }
-prune() { printf 'PRUNE %s\\n' "$*"; }
-'''
-        r=subprocess.run(['bash','-c',fake+'\n'+block,'test',enabled,token],cwd=d,text=True,capture_output=True)
-        return r.returncode,r.stdout,r.stderr
 
-class MirrorChoice(unittest.TestCase):
-    def test_main_only_preserves_release_and_mirror_history_even_with_token(self):
-        rc,o,e=emulate('false','disposable test placeholder')
-        self.assertEqual(rc,0,e)
-        self.assertNotIn('CALL ',o)
-        self.assertNotIn('PRUNE ',o)
+class OwnRepositoryOnly(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.source = WORKFLOW.read_text(encoding="utf-8")
+        cls.publish = cls.source.split(
+            "      - name: Publish to the in-app update feed\n", 1
+        )[1].split("\n  release:", 1)[0]
 
-    def test_existing_opted_in_mirror_unchanged(self):
-        rc,o,e=emulate('true','disposable test placeholder')
-        self.assertEqual(rc,0,e)
-        self.assertEqual(o.count('--repo wxcvm/Doh-ECH'),1)
-        self.assertEqual(o.count('PRUNE wxcvm/Doh-ECH'),1)
+    def test_no_mirror_workflow_input_credentials_or_staging(self):
+        self.assertIn("  workflow_dispatch:\n\n", self.source)
+        for removed in (
+            "sync_legacy_mirror", "doh-ech", "doh_ech_token",
+            "legacy_feed_token", "legacy_mirror_enabled", "legacy-assets",
+        ):
+            with self.subTest(removed=removed):
+                self.assertNotIn(removed, self.source.lower())
 
-    def test_missing_key_no_mirror_or_deletions(self):
-        rc,o,e=emulate('true','')
-        self.assertEqual(rc,0,e)
-        self.assertNotIn('CALL ',o)
-        self.assertNotIn('PRUNE ',o)
+    def test_publication_uses_only_the_current_repository(self):
+        self.assertIn('prune "$GITHUB_REPOSITORY"', self.publish)
+        self.assertEqual(
+            re.findall(r"^          prune .+$", self.publish, re.MULTILINE),
+            ['          prune "$GITHUB_REPOSITORY"'],
+        )
+        for target in re.findall(r'--repo\s+("[^"]+"|[^\s]+)', self.publish):
+            self.assertIn(target, {'"$GITHUB_REPOSITORY"', '"$repo"'})
+        self.assertEqual(self.publish.count("gh release upload android-latest"), 2)
 
-    def test_workflow_input_preserves_default_and_does_not_send_secret_when_off(self):
-        q=P.read_text()
-        self.assertIn('  workflow_dispatch:\n    inputs:\n      sync_legacy_mirror:',q)
-        self.assertIn('type: boolean\n        required: false\n        default: true',q)
-        gate="github.event_name != 'workflow_dispatch' || inputs.sync_legacy_mirror"
-        self.assertIn('LEGACY_MIRROR_ENABLED: '+chr(36)+'{{ '+gate+' }}',q)
-        self.assertIn('LEGACY_FEED_TOKEN: '+chr(36)+'{{ ('+gate+') && secrets.DOH_ECH_TOKEN || \'\' }}',q)
-        self.assertEqual(q.count('gh release upload android-latest'),2)
-        branch=q.index('      - name: Publish to the in-app update feed')
-        self.assertIn('check_preview_floor',q[branch:q.index(START)])
-if __name__=='__main__':unittest.main()
+    def test_stable_handoff_order_and_launch_scope_are_preserved(self):
+        self.assertIn(
+            "if: (github.event_name == 'workflow_dispatch' && "
+            "github.ref == 'refs/heads/master') || startsWith(github.ref, 'refs/tags/v')",
+            self.publish,
+        )
+        ordered = [
+            "check_preview_floor",
+            '--draft --latest=false',
+            'python3 tools/verify-stable-handoff.py release-assets',
+            'gh release edit "$VERSION_NAME"',
+            'gh release upload android-latest',
+            'prune "$GITHUB_REPOSITORY"',
+        ]
+        positions = [self.publish.index(token) for token in ordered]
+        self.assertEqual(positions, sorted(positions))
+
+
+if __name__ == "__main__":
+    unittest.main()
