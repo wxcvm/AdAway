@@ -431,7 +431,7 @@ public final class PreferenceHelper {
      * @param result A short outcome text (already localised).
      * @param started Whether the server was confirmed running afterwards.
      */
-    public static void recordBootEvent(Context context, String action, String mechanism,
+    public static synchronized void recordBootEvent(Context context, String action, String mechanism,
                                        String result, boolean started) {
         SharedPreferences prefs = context.getApplicationContext().getSharedPreferences(
                 Constants.PREFS_NAME,

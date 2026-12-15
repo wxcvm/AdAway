@@ -19,9 +19,7 @@ import androidx.core.content.ContextCompat;
 
 import org.adaway.R;
 import org.adaway.helper.PreferenceHelper;
-import org.adaway.model.root.ShellUtils;
 import org.adaway.ui.compose.MainActivity;
-import org.adaway.util.WebServerUtils;
 
 import timber.log.Timber;
 
@@ -96,13 +94,14 @@ public class ServerBootService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        if (started) return START_NOT_STICKY;
         if (!promoteToForeground()) {
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (started) return START_NOT_STICKY;
         started = true;
         deadline = android.os.SystemClock.elapsedRealtime() + BUDGET_MS;
+        handler.postDelayed(timeout, BUDGET_MS);
         handler.post(poll);
         // Bounded work: a restarted copy would just repeat an attempt that is
         // already covered by the receiver's WorkManager fallback.
@@ -119,43 +118,40 @@ public class ServerBootService extends Service {
     public void onDestroy() {
         finished = true;
         handler.removeCallbacks(poll);
+        handler.removeCallbacks(timeout);
         super.onDestroy();
     }
 
-    /**
-     * One poll: reachable already -> done; budget over -> give up; otherwise
-     * check root off the main thread and try to start the server.
-     */
-    private final Runnable poll = new Runnable() {
-        @Override
-        public void run() {
-            if (finished) {
-                return;
-            }
-            if (android.os.SystemClock.elapsedRealtime() > deadline) {
-                finish("前台服务超时：root 未就绪或启动失败（详见开机脚本日志/后台任务）", false);
-                return;
-            }
-            new Thread(() -> {
-                try {
-                    // Socket I/O belongs here, never on the main-thread Handler callback.
-                    if (WebServerUtils.isCurrentWebServerReady(ServerBootService.this)) {
-                        handler.post(() -> finish("前台服务已确认服务器运行", true));
-                        return;
-                    }
-                    if (ShellUtils.isRootAvailable()) {
-                        Timber.i("boot service: root is ready, starting the web server");
-                        WebServerUtils.ensureWebServer(getApplicationContext());
-                    } else {
-                        Timber.d("boot service: root not ready yet, retrying");
-                    }
-                } catch (Throwable throwable) {
-                    Timber.w(throwable, "boot service: start attempt failed");
-                }
-                if (!finished) handler.postDelayed(poll, POLL_MS);
-            }, "adblock-boot-service").start();
+    private final Runnable timeout = () ->
+            finish("前台服务超时：root 未就绪或启动失败（详见开机脚本日志/后台任务）", false);
+
+    private final Runnable poll = this::pollOnce;
+
+    private void pollOnce() {
+        if (finished) return;
+        if (android.os.SystemClock.elapsedRealtime() >= deadline) {
+            timeout.run();
+            return;
         }
-    };
+        new Thread(() -> {
+            BootAttempt.Result result = BootRecovery.attempt(getApplicationContext(),
+                    () -> finished || android.os.SystemClock.elapsedRealtime() >= deadline);
+            if (!finished) handler.post(() -> onAttempt(result));
+        }, "adblock-boot-service").start();
+    }
+
+    private void onAttempt(BootAttempt.Result result) {
+        if (finished) return;
+        if (android.os.SystemClock.elapsedRealtime() >= deadline) {
+            timeout.run();
+        } else if (result == BootAttempt.Result.READY) {
+            finish("前台服务已确认服务器运行", true);
+        } else if (result == BootAttempt.Result.DISABLED) {
+            finish("自动启动已关闭（设置 → 网络服务器）", false);
+        } else {
+            handler.postDelayed(poll, POLL_MS);
+        }
+    }
 
     private void finish(String result, boolean ok) {
         if (finished) {
@@ -163,6 +159,7 @@ public class ServerBootService extends Service {
         }
         finished = true;
         handler.removeCallbacks(poll);
+        handler.removeCallbacks(timeout);
         // Uses the passed flag only: this runs on the main thread, and probing
         // the server here would mean a socket connect on it.
         PreferenceHelper.recordBootEvent(this, PreferenceHelper.getLastBootAction(this),
